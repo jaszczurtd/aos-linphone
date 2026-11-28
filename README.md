@@ -53,11 +53,17 @@ From version 0.3 on, each archive also comes as `-debug`: the same
 programs with their symbols, function names and line numbers, several
 times larger, for reading the addresses in a crash report.
 
-The release workflow targets the AROS x86_64 mainline ABI introduced in
-[AROS commit `21200a1`](https://github.com/aros-development-team/AROS/commit/21200a1a876f7bae0fa94fe55f4e07530eb7602d)
-on 23 November 2026.
-The v0.3 archives use the previous ABI. Choose an archive that matches
-your AROS installation.
+IMPORTANT NOTE:
+The AROS archive has to match the ABI of your AROS system, which changed
+in [AROS commit `21200a1`](https://github.com/aros-development-team/AROS/commit/21200a1a876f7bae0fa94fe55f4e07530eb7602d)
+on 23 November 2026:
+
+- version 0.4 and later run on AROS built from that commit or later,
+  which includes every nightly build dated 24 November 2026 or later;
+- version 0.3 and earlier run only on AROS built before that commit.
+
+With the wrong archive, the programs fail as soon as they start, with a
+"Program failed" alert.
 
 On MorphOS, a USB camera also needs the xHCI driver and `uvc.class` ported
 from AROS. They come in an archive of their own,
