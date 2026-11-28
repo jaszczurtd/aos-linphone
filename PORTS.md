@@ -12,21 +12,20 @@ Statements marked *(checked)* were verified in code, headers or a test run;
 
 | | MorphOS | AmigaOS 3.x | AmigaOS 4.1 |
 |---|---|---|---|
-| Processor | PowerPC G3/G4/G5, big-endian | 68020-68060, Vampire 68080, emulators with JIT | PowerPC (X5000, A1222, Sam460, Pegasos), big-endian |
+| Processor | PowerPC G3/G4/G5, big-endian | 68020-68060, Vampire 68080, emulators with JIT, PowerPC through WarpOS/PowerUp | PowerPC (X5000, A1222, Sam460, Pegasos), big-endian |
 | Compiler | GCC 15.2 in SDK 3.20, also as a cross compiler from pkgsrc *(checked)*; pthreads work, `std::thread::join` and `thread_local` destructors have bugs | GCC 16.2 (AmigaPorts), C++ threads only in a self-built toolchain | GCC 11/13/15 (adtools), clib4 with pthreads |
 | Network API | AmiTCP level: no `getaddrinfo`, sockets per task | Roadshow: `getaddrinfo`, shared library bases | Roadshow: `getaddrinfo`, shared library bases |
 | USB stack | Poseidon, like AROS | Poseidon (commercial) on USB cards | its own stack, not Poseidon |
 | USB camera | AROS `uvc.class` and xHCI driver ported; pictures in QEMU, slowly *(checked)* | only real hardware, MJPEG too costly | `usb2video.device` of the community `usb2` stack |
 | Emulation | QEMU `pegasos2` boots MorphOS 3.21 *(checked)* | WinUAE, FS-UAE, Amiberry (JIT) | QEMU `pegasos2`, `amigaone`, `sam460ex` |
-| Verdict | runs in QEMU; real hardware untested | doable for JIT emulators and fast accelerators, not for a real 68060 | doable, camera through `usb2` only |
+| Verdict | runs in QEMU; real hardware untested | doable for JIT emulators and fast accelerators, not for a real 68060. WarpOS/PowerUp is possible, but quite complicated | doable, camera through `usb2` only |
 
 Order: MorphOS first (running), then AmigaOS 3.x for emulators and fast
 accelerators, then AmigaOS 4.
 
 ## Why AROS was the easy start
 
-AROS looks like the poorest of the family, but for this port it offered a
-lot:
+AROS looks like the poorest of the family, but for this port it offered almost everything:
 
 - GCC 10.5 with POSIX threads, so the C++17 linphone stack with
   `std::thread`, mutexes and atomics builds as it is.
@@ -102,7 +101,7 @@ pattern.
 
 ## MorphOS
 
-**Compiler.** The best of the three. SDK 3.20 (May 2026) has GCC 15.2, a
+**Compiler.** The best of the three, but with bugs. SDK 3.20 (May 2026) has GCC 15.2, a
 GCC thread model for MorphOS, exceptions and TLS in the kernel since 3.14,
 but as MorphOS programs. On Linux, pkgsrc builds the same GCC 15.2 with
 the same MorphOS patches as a cross compiler (`cross/ppc-morphos-gcc`, with

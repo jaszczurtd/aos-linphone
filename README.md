@@ -11,6 +11,10 @@ started and where it gets the most testing; MorphOS has so far been tried
 under emulation only. AmigaOS 3.x and AmigaOS 4 come next, and
 [PORTS.md](PORTS.md) describes where those ports stand.
 
+[![Linphone on AROS](https://img.youtube.com/vi/AVFQHunTeqQ/hqdefault.jpg)](https://www.youtube.com/watch?v=AVFQHunTeqQ)
+
+Development is carried out on Linux Mint 22.x, which is why all scripts and setup instructions are primarily designed for Debian-based distributions.
+
 ## What works
 
 The project is young, but the application, `aos-phone`, already has full sound
@@ -112,8 +116,7 @@ address, and the server offered its own media relay as a fallback.
 The MorphOS build was tested in QEMU, without a real PowerPC machine:
 
 - MorphOS 3.21 on QEMU's `pegasos2` machine (an emulated Pegasos II),
-  installed on the disk of the virtual machine. QEMU emulates the PowerPC
-  processor in software, without hardware assistance.
+  installed on the disk of the virtual machine.
 - The programs built with GCC 15.2 and SDK 3.20, cross-compiled on Linux.
 - The camera: the same A4tech camera, on QEMU's xHCI controller, driven by
   the xHCI driver and `uvc.class` that the project ports from AROS
@@ -127,11 +130,12 @@ for the microphone. Under emulation the Opus encoder cannot keep up, so
 sound sent from MorphOS has gaps; with G.711 it is clean. The camera's
 picture reaches the other side, but only every few seconds, because the
 emulated processor cannot take in the camera's stream fast enough.
+So any real-hardware tests would be very appreciated.
 
 Sound cards were not tested, because the emulated Pegasos II has no AHI
-driver. The network stack of MorphOS does not report the DNS servers it
-got by DHCP, so the phone finds a SIP server through DNS SRV records only
-when a DNS server is set by hand in the network preferences; without it, it
+driver. The network stack of MorphOS running on QEMU does not report the DNS
+servers it got by DHCP, so the phone finds a SIP server through DNS SRV records
+only when a DNS server is set by hand in the network preferences; without it, it
 uses the address of the domain itself. [PORTS.md](PORTS.md#morphos) has the
 details.
 
