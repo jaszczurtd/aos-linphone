@@ -53,6 +53,12 @@ From version 0.3 on, each archive also comes as `-debug`: the same
 programs with their symbols, function names and line numbers, several
 times larger, for reading the addresses in a crash report.
 
+The release workflow targets the AROS x86_64 mainline ABI introduced in
+[AROS commit `21200a1`](https://github.com/aros-development-team/AROS/commit/21200a1a876f7bae0fa94fe55f4e07530eb7602d)
+on 23 November 2026.
+The v0.3 archives use the previous ABI. Choose an archive that matches
+your AROS installation.
+
 On MorphOS, a USB camera also needs the xHCI driver and `uvc.class` ported
 from AROS. They come in an archive of their own,
 `aos-linphone-drivers-<version>-morphos-ppc`, and are experimental; see

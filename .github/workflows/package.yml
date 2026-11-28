@@ -32,7 +32,8 @@ permissions:
   contents: write
 
 env:
-  AROS_REVISION: 9c39558be3505ce5d09dd5813371350f7943eefd
+  # This revision removes the per-task lock and changes the Process layout.
+  AROS_REVISION: 21200a1a876f7bae0fa94fe55f4e07530eb7602d
   AROS: /opt/aros
   MORPHOS: /opt/morphos
   # The shallow submodule has no upstream tags for `git describe`.
