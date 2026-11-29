@@ -9,28 +9,36 @@
  *                  [STUN=<server>]
  *
  *   DATA  where the linphone core keeps its configuration, including the
- *         account; default PROGDIR:aos-phone-data. It must be a directory,
- *         not the root of a volume.
- *   PORT  UDP port for SIP; default a random free port. A fixed port helps
- *         when others call this computer by its IP address.
+ *         account and the settings; default PROGDIR:aos-phone-data. It must
+ *         be a directory, not the root of a volume.
+ *
+ * PORT, CAMERA, MICUNIT, STUN and TESTSOUND fix the settings of the same
+ * meaning for this start only: the settings window shows them greyed out,
+ * and the saved settings stay as they were.
+ *
+ *   PORT  UDP port for SIP; by default the setting, a random free port
+ *         unless set. A fixed port helps when others call this computer by
+ *         its IP address.
  *   RECORD  records every call to a WAV file in this directory, both sides
  *         mixed; default no recording.
  *   CAMERA  sends video from the camera whose id contains this name, e.g.
- *         Mire (a moving test picture) or StaticImage; default the camera the
- *         linphone core chose.
+ *         Mire (a moving test picture) or StaticImage; by default the
+ *         camera of the settings.
  *   VERBOSE  prints all liblinphone messages, not only warnings and errors.
  *   TESTVIDEO  adds the camera "File: <file name>", which plays a file of
  *         raw RGB24 pictures in a loop, of TESTVIDEOSIZE pixels (default
  *         320x240) at TESTVIDEOFPS pictures per second (default 15). Calls
  *         send video from it unless CAMERA names another camera.
- *   TESTSOUND  makes the AHI card capture a file of raw 16-bit mono
+ *   TESTSOUND  makes every AHI unit capture a file of raw 16-bit mono
  *         samples in the byte order of the processor, played in a loop at
  *         TESTSOUNDRATE samples per second (default 16000), so calls send
  *         it as the sound of the microphone, without echo cancellation.
- *   MICUNIT  the AHI unit (0-3) calls record the microphone from; default 0,
- *         the input chosen in the AHI preferences for that unit.
+ *   MICUNIT  the AHI unit (0-3) calls record the microphone from, with
+ *         the input chosen in the AHI preferences for that unit; by default
+ *         the microphone of the settings, unit 0 unless set.
  *   STUN  STUN server (e.g. stun.linphone.org) for ICE, which finds a way
- *         for the media through NAT; default no ICE.
+ *         for the media through NAT; by default the setting, no ICE unless
+ *         set.
  *
  * Started from its icon, the program takes the same settings from the tool
  * types of the same names. Its output then goes nowhere, unless the tool
@@ -70,6 +78,7 @@ extern struct WBStartup *_WBenchMsg;
 #include <proto/icon.h>
 #include <proto/intuition.h>
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,6 +106,7 @@ struct settings {
     char record_dir[256]; /* "": calls are not recorded */
     char camera[256];     /* "": the camera the core chose */
     int sip_port;
+    int sip_port_override;
     int verbose;
     int debug;
     /* One byte more than a source takes, so that a path too long is
@@ -104,16 +114,19 @@ struct settings {
     char test_video[AOS_FILE_PATH_MAX + 1]; /* "": no file camera */
     char test_video_size[32];               /* "": the default size */
     int test_video_fps;
-    char test_sound[AOS_FILE_PATH_MAX + 1]; /* "": the AHI card records MICUNIT */
+    char test_sound[AOS_FILE_PATH_MAX + 1]; /* "": the AHI cards record their units */
     int test_sound_rate;
-    int mic_unit;
+    int mic_unit; /* -1: the microphone of the settings */
+    int mic_unit_override;
     char stun[256]; /* "": no ICE */
 };
 
-/* The sources of the test files; the core thread uses them until it ends. */
+/* The sources of the test files and of the AHI cards; the core thread uses
+   them until it ends. */
 static struct aos_file_video test_video;
 static struct aos_file_audio test_sound;
-static struct aos_ahi_source microphone;
+static struct aos_ahi_source microphones[AOS_AHI_UNITS];
+static const struct aos_audio_source *capture[AOS_AHI_UNITS];
 
 /* Copies a setting, cut to the size of dst. */
 static void copy_setting(char *dst, size_t size, const char *value) {
@@ -137,6 +150,7 @@ static int read_arguments(struct settings *settings) {
     }
     if (args[1] != 0) {
         settings->sip_port = (int)*(LONG *)args[1];
+        settings->sip_port_override = 1;
     }
     if (args[2] != 0) {
         snprintf(settings->record_dir, sizeof(settings->record_dir), "%s", (const char *)args[2]);
@@ -162,6 +176,7 @@ static int read_arguments(struct settings *settings) {
     }
     if (args[10] != 0) {
         settings->mic_unit = (int)*(LONG *)args[10];
+        settings->mic_unit_override = 1;
     }
     if (args[11] != 0) {
         copy_setting(settings->stun, sizeof(settings->stun), (const char *)args[11]);
@@ -221,7 +236,11 @@ static void read_tool_types(struct settings *settings) {
     const char *value;
     path_tool_type(types, "DATA", settings->data_dir, sizeof(settings->data_dir));
     if ((value = tool_type(types, "PORT")) != NULL) {
-        settings->sip_port = atoi(value);
+        char *end;
+        errno = 0;
+        long port = strtol(value, &end, 10);
+        settings->sip_port = errno == 0 && end != value && *end == '\0' && port >= 0 && port <= 65535 ? (int)port : -1;
+        settings->sip_port_override = 1;
     }
     path_tool_type(types, "RECORD", settings->record_dir, sizeof(settings->record_dir));
     path_tool_type(types, "CAMERA", settings->camera, sizeof(settings->camera));
@@ -237,7 +256,11 @@ static void read_tool_types(struct settings *settings) {
         settings->test_sound_rate = atoi(value);
     }
     if ((value = tool_type(types, "MICUNIT")) != NULL) {
-        settings->mic_unit = atoi(value);
+        char *end;
+        errno = 0;
+        long unit = strtol(value, &end, 10);
+        settings->mic_unit = errno == 0 && end != value && *end == '\0' && unit >= 0 && unit < AOS_AHI_UNITS ? (int)unit : -1;
+        settings->mic_unit_override = 1;
     }
     path_tool_type(types, "STUN", settings->stun, sizeof(settings->stun));
     FreeDiskObject(icon);
@@ -246,6 +269,9 @@ static void read_tool_types(struct settings *settings) {
 /* Sets up the sources of TESTVIDEO and TESTSOUND. Returns NULL, or what is
    wrong, in message. */
 static const char *setup_test_files(struct settings *settings, char *message, size_t size) {
+    if (settings->sip_port_override && (settings->sip_port < 0 || settings->sip_port > 65535)) {
+        return "PORT must be from 1 to 65535, or 0 for a random free port";
+    }
     if (settings->test_video[0] != '\0') {
         int width = DEFAULT_TEST_WIDTH, height = DEFAULT_TEST_HEIGHT;
         char rest;
@@ -270,10 +296,18 @@ static const char *setup_test_files(struct settings *settings, char *message, si
             snprintf(message, size, "TESTSOUND %s: %s", settings->test_sound, error);
             return message;
         }
-    } else if (settings->mic_unit < 0 || settings->mic_unit > 3) {
+        /* Every card records the file, whichever the settings choose. */
+        for (int unit = 0; unit < AOS_AHI_UNITS; ++unit) {
+            capture[unit] = &test_sound.source;
+        }
+        return NULL;
+    }
+    if (settings->mic_unit_override && (settings->mic_unit < 0 || settings->mic_unit >= AOS_AHI_UNITS)) {
         return "MICUNIT must be an AHI unit from 0 to 3";
-    } else {
-        aos_ahi_source_init(&microphone, (unsigned long)settings->mic_unit);
+    }
+    for (int unit = 0; unit < AOS_AHI_UNITS; ++unit) {
+        aos_ahi_source_init(&microphones[unit], (unsigned long)unit);
+        capture[unit] = &microphones[unit].source;
     }
     return NULL;
 }
@@ -284,6 +318,7 @@ int main(int argc, char **argv) {
         .data_dir = DEFAULT_DATA_DIR,
         .test_video_fps = DEFAULT_TEST_FPS,
         .test_sound_rate = DEFAULT_TEST_RATE,
+        .mic_unit = -1,
     };
     if (argc > 0) {
         if (read_arguments(&settings) != 0) {
@@ -317,11 +352,13 @@ int main(int argc, char **argv) {
         .data_dir = settings.data_dir,
         .resources_dir = RESOURCES_DIR,
         .sip_port = settings.sip_port,
+        .sip_port_override = settings.sip_port_override,
         .record_dir = settings.record_dir,
-        .video_window = aos_gui_video_window(),
+        .video_surface = aos_gui_video_surface(),
         .camera = settings.camera,
         .extra_camera = settings.test_video[0] != '\0' ? &test_video.source : NULL,
-        .capture = settings.test_sound[0] != '\0' ? &test_sound.source : &microphone.source,
+        .capture = capture,
+        .capture_unit = settings.test_sound[0] != '\0' ? -1 : settings.mic_unit,
         .capture_without_echo = settings.test_sound[0] != '\0',
         .stun_server = settings.stun,
         .verbose = settings.verbose,

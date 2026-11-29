@@ -22,9 +22,14 @@
 struct aos_video_source;
 struct aos_audio_source;
 
-#define AOS_CORE_ADDR_MAX  256  /* bytes of a SIP address, with the NUL */
-#define AOS_CORE_TEXT_MAX  1024 /* bytes of a message or reason, with the NUL */
-#define AOS_CORE_MAX_CALLS 8    /* calls at a time; the core refuses more */
+#define AOS_CORE_ADDR_MAX          256  /* bytes of a SIP address, with the NUL */
+#define AOS_CORE_TEXT_MAX          1024 /* bytes of a message or reason, with the NUL */
+#define AOS_CORE_MAX_CALLS         8    /* calls at a time; the core refuses more */
+#define AOS_CORE_MAX_DEVICES       8    /* sound devices and cameras listed */
+#define AOS_CORE_NAME_MAX          64   /* bytes of a device or driver name, with the NUL */
+#define AOS_CORE_MIN_GAIN_DB       (-30)
+#define AOS_CORE_MAX_GAIN_DB       30
+#define AOS_CORE_MAX_DOWNLOAD_KBIT 1000000
 
 enum aos_reg_state {
     AOS_REG_NONE,
@@ -93,7 +98,87 @@ enum aos_event_type {
        identity given in a request about an account, else empty. */
     AOS_EVENT_ERROR,
     /* id events were dropped because the event queue stayed full. */
-    AOS_EVENT_LOST
+    AOS_EVENT_LOST,
+    /* The settings or the list of devices changed (also once after
+       AOS_EVENT_STARTED): aos_core_get_settings() and
+       aos_core_get_devices() return the new ones. id: the SIP UDP port in
+       use. */
+    AOS_EVENT_SETTINGS,
+    /* Result of a settings save. id: the request id, text: empty on
+       success, otherwise the reason the request did not complete. */
+    AOS_EVENT_SETTINGS_RESULT
+};
+
+enum aos_encryption {
+    AOS_ENCRYPTION_NONE,
+    AOS_ENCRYPTION_SRTP
+};
+
+/* Settings a tool type or argument of this start fixes: the core uses its
+   value for the session, does not save it, and does not change it on
+   request. */
+enum aos_setting_lock {
+    AOS_LOCK_PORT = 1 << 0,    /* PORT */
+    AOS_LOCK_CAMERA = 1 << 1,  /* CAMERA, or TESTVIDEO without CAMERA */
+    AOS_LOCK_CAPTURE = 1 << 2, /* MICUNIT or TESTSOUND */
+    AOS_LOCK_ECHO = 1 << 3,    /* TESTSOUND */
+    AOS_LOCK_STUN = 1 << 4     /* STUN */
+};
+
+/* Fields in a settings request. */
+enum aos_setting_field {
+    AOS_SETTING_PLAYBACK = 1 << 0,
+    AOS_SETTING_RINGER = 1 << 1,
+    AOS_SETTING_CAPTURE = 1 << 2,
+    AOS_SETTING_MIC_GAIN = 1 << 3,
+    AOS_SETTING_PLAYBACK_GAIN = 1 << 4,
+    AOS_SETTING_ECHO = 1 << 5,
+    AOS_SETTING_ENCRYPTION = 1 << 6,
+    AOS_SETTING_MANDATORY = 1 << 7,
+    AOS_SETTING_CAMERA = 1 << 8,
+    AOS_SETTING_SEND_VIDEO = 1 << 9,
+    AOS_SETTING_DOWNLOAD = 1 << 10,
+    AOS_SETTING_PORT = 1 << 11,
+    AOS_SETTING_STUN = 1 << 12
+};
+
+/* The settings of the phone. liblinphone keeps them in linphonerc, which
+   is the only place they are saved. Sound devices and cameras go by their
+   ids, as in struct aos_core_devices. */
+struct aos_core_settings {
+    char playback[AOS_CORE_ADDR_MAX]; /* plays the calls */
+    char ringer[AOS_CORE_ADDR_MAX];   /* plays the ring tone */
+    char capture[AOS_CORE_ADDR_MAX];  /* records the microphone */
+    int mic_gain_db;                  /* AOS_CORE_MIN_GAIN_DB..AOS_CORE_MAX_GAIN_DB */
+    int playback_gain_db;             /* the same range */
+    int echo_cancellation;
+    int encryption;                 /* enum aos_encryption of calls */
+    int encryption_mandatory;       /* no calls without it */
+    char camera[AOS_CORE_ADDR_MAX]; /* sends the picture */
+    int send_video;                 /* calls start with video */
+    /* Bandwidth announced for what this side receives, in kbit/s, from
+       which the other side picks the size of its video; 0: no limit. */
+    int download_kbit;
+    int sip_port;                        /* UDP port for SIP; 0: a random free one */
+    char stun_server[AOS_CORE_ADDR_MAX]; /* "" when calls use no ICE */
+    unsigned locked;                     /* enum aos_setting_lock; ignored on request */
+};
+
+struct aos_core_sound_device {
+    char id[AOS_CORE_ADDR_MAX];     /* e.g. "AHI: unit 0 [Unknown]" */
+    char driver[AOS_CORE_NAME_MAX]; /* e.g. "AHI" */
+    char name[AOS_CORE_NAME_MAX];   /* e.g. "unit 0" */
+    int plays;
+    int records;
+    int ahi_microphone; /* refresh the recording capability from AHI prefs */
+};
+
+/* The devices liblinphone offers for the settings. */
+struct aos_core_devices {
+    int sound_count;
+    struct aos_core_sound_device sound[AOS_CORE_MAX_DEVICES];
+    int camera_count;
+    char cameras[AOS_CORE_MAX_DEVICES][AOS_CORE_ADDR_MAX]; /* camera ids */
 };
 
 struct aos_core_event {
@@ -107,33 +192,44 @@ struct aos_core_event {
     char text[AOS_CORE_TEXT_MAX];
 };
 
+struct aos_video_surface;
+
 struct aos_core_config {
     const char *data_dir;      /* configuration and data of the core */
     const char *resources_dir; /* holds belr/grammars and sounds/linphone */
-    int sip_port;              /* UDP port for SIP; 0: a random one */
+    /* UDP port for SIP for this start (AOS_LOCK_PORT); 0: random when
+       sip_port_override is set. */
+    int sip_port;
+    int sip_port_override;
     /* Directory where each call is recorded to a WAV file, both sides
        mixed; NULL or "": no recording. */
     const char *record_dir;
-    /* Native window id for the video display: the surface of
-       devices/video/video_display.h that shows the pictures. */
-    void *video_window;
-    /* Camera to send video from: a part of its id, e.g. "Mire" or
-       "StaticImage"; NULL or "": the first camera of uvc.class (VHI), or
-       when there is none, the camera the core chose. */
+    struct aos_video_surface *video_surface; /* the call window's video views */
+    /* Camera to send video from for this start (AOS_LOCK_CAMERA): a part of
+       its id, e.g. "Mire" or "StaticImage"; NULL or "": the camera saved in
+       the settings, and without one the first camera of uvc.class (VHI),
+       else the camera the core chose. */
     const char *camera;
     /* Source of one more camera (devices/source.h), e.g. a file; NULL:
        none. It must stay valid until aos_core_stop() returns. */
     const struct aos_video_source *extra_camera;
-    /* Source of the sound the AHI card captures; NULL: the card only
-       plays and calls send silence. Valid as long as extra_camera. */
-    const struct aos_audio_source *capture;
+    /* Sources of the sound the cards of the AHI units 0 to 3 capture, an
+       array of AOS_AHI_UNITS (devices/ahi/ahi_sound.h); NULL, or a NULL
+       entry: that card only plays and calls through it send silence. Valid
+       as long as extra_camera. */
+    const struct aos_audio_source *const *capture;
+    /* The AHI unit calls record from for this start (AOS_LOCK_CAPTURE);
+       -1: the device saved in the settings. */
+    int capture_unit;
     /* Nonzero: the captured sound holds no echo of what the card plays,
        as with a file, so calls run without the echo canceller, which
-       would only take time and drop samples. Not saved in linphonerc. */
+       would only take time and drop samples (AOS_LOCK_CAPTURE and
+       AOS_LOCK_ECHO). */
     int capture_without_echo;
-    /* STUN server for ICE, e.g. "stun.linphone.org": calls then gather
-       their public address and connectivity candidates, which helps
-       through NAT. NULL or "": no ICE. */
+    /* STUN server for ICE for this start (AOS_LOCK_STUN), e.g.
+       "stun.linphone.org": calls then gather their public address and
+       connectivity candidates, which helps through NAT. NULL or "": the
+       saved setting. */
     const char *stun_server;
     /* Nonzero: liblinphone logs messages, not only warnings and errors. */
     int verbose;
@@ -205,5 +301,26 @@ int aos_core_set_video(int call_id, int on);
 /* Sends a text message. Returns its id (1 or more) for the
    AOS_EVENT_MESSAGE_STATE events, or -1. */
 int aos_core_send_message(const char *peer, const char *text);
+
+/* Copies the settings as of the last AOS_EVENT_SETTINGS. Returns 0, or -1
+   before the first one (out is then zeroed). */
+int aos_core_get_settings(struct aos_core_settings *out);
+
+/* Copies the devices as of the last AOS_EVENT_SETTINGS. Returns 0, or -1
+   before the first one (out is then zeroed). */
+int aos_core_get_devices(struct aos_core_devices *out);
+
+/* Changes and saves the settings in which settings differs from base, the
+   settings the caller edited (e.g. from aos_core_get_settings()); the
+   others stay as the core has them, also when another request changed them
+   meanwhile. Locked settings are ignored. The camera changes when the phone
+   is idle. Returns a positive request id for AOS_EVENT_SETTINGS_RESULT,
+   or -1 when the request could not be queued. */
+int aos_core_apply_settings(const struct aos_core_settings *base, const struct aos_core_settings *settings);
+
+/* Queues a change to the named field, even when its value matches the
+   last published settings. Returns 0, or -1 when the queue is full.
+   The core publishes the resulting settings and reports errors as events. */
+int aos_core_set_setting(enum aos_setting_field field, const struct aos_core_settings *settings);
 
 #endif

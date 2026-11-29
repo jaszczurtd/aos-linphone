@@ -44,14 +44,20 @@ it. From the bottom up:
 ### Devices and sources
 
 The program registers its devices with the mediastreamer2 factory of the
-linphone core, since AROS loads no mediastreamer2 plugins. The AHI card
-and the camera run threads of their own while their streams run: the card
+linphone core, since AROS loads no mediastreamer2 plugins. liblinphone
+calls the program's `aos_ms_factory_init()` for that (patch 0014 of the
+SDK) as soon as it creates the factory, before the core picks its sound
+devices and camera from `linphonerc`. Each unit of `ahi.device`, 0 to 3, is
+a sound card of its own (`AHI: unit 0` and on), and
+`devices/ahi/ahi_units.c` reads which audio mode the AHI preferences give
+each unit, so the settings window can name it. The AHI cards
+and the camera run threads of their own while their streams run: a card
 plays through a writer thread and captures through a reader thread, and
 the camera grabs pictures in a thread too. These threads exchange data
 with the MSTicker thread of the stream through a queue under a mutex, so
 a slow device never holds up the ticker.
 
-The camera and the microphone of the AHI card take their data from a
+The camera and the microphone of an AHI card take their data from a
 source (`devices/source.h`). A source only opens itself for a stream,
 waits for the next picture or the next 20 ms of sound, and closes; the
 device does the rest. There are three kinds:
@@ -62,7 +68,7 @@ device does the rest. There are three kinds:
   one before, so AHI records without gaps. It waits for each request
   together with `SIGBREAKF_CTRL_F`, which closing the source sends, and
   aborts a request that never completes (an AHI mode that cannot record),
-  so a call can always end. The writer of the AHI card waits the same way.
+  so a call can always end. The writer of an AHI card waits the same way.
 - `devices/vhi/vhi_camera.c` grabs from the VHI libraries that
   `uvc.class` publishes for USB cameras (`uvc0.vhi` and on). It picks the
   uncompressed (YUY2) mode nearest to the size the stream asks for and
@@ -76,7 +82,7 @@ device does the rest. There are three kinds:
   options.
 
 The microphone and the loudspeaker run on clocks of their own, and the
-MSTicker of the stream on the system clock. The writer of the AHI card
+MSTicker of the stream on the system clock. The writer of an AHI card
 therefore drives the ticker from the number of samples AHI has played
 (`ms_ticker_synchronizer_update()`), so the stream neither starves the
 card nor piles up sound in front of it.

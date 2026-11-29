@@ -8,7 +8,8 @@
  * aos-phone in a call for one.
  *
  * Checked: the name and format of the AHI source, that its portions come
- * at the pace of the recording, and that it closes while recording; the
+ * at the pace of the recording, that it closes while recording, and the
+ * named audio mode of unit 0; the
  * VHI camera id, the mode it picks for a size the camera does not have
  * (the nearest uncompressed one, compared with the mode list of the VHI
  * library), the pixel format and picture rate it reports, and pictures of
@@ -17,6 +18,7 @@
  */
 #include "aos_test.h"
 #include "ahi/ahi_source.h"
+#include "ahi/ahi_units.h"
 #include "vhi/vhi_camera.h"
 
 #include <mediastreamer2/msfilter.h>
@@ -67,6 +69,14 @@ static void test_ahi_source(void) {
     long closing = aos_test_now_ms();
     mic.source.close(h);
     AOS_CHECK(aos_test_now_ms() - closing < 1000, "AHI: the source closes while recording");
+
+    /* The mode of unit 0, from the preferences or the one AHI picks, as the
+       settings window shows it. */
+    struct aos_ahi_unit_info info;
+    int rc = aos_ahi_unit_info(0, &info);
+    printf("info: AHI unit 0: \"%s\"%s%s\n", info.mode, info.configured ? ", set in the preferences" : "",
+           info.records ? ", records" : "");
+    AOS_CHECK(rc == 0 && info.mode[0] != '\0', "AHI: unit 0 has an audio mode with a name");
 }
 
 /* ---- a sink that counts the pictures of a camera ---- */

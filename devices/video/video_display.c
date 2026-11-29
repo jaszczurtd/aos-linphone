@@ -40,7 +40,13 @@ struct picture {
     int valid; /* holds a picture; 0: the view has none */
 };
 
+struct display_window {
+    struct aos_video_surface *surface;
+    enum aos_video_view view;
+};
+
 struct view {
+    struct display_window window;
     struct picture *ready; /* the newest picture, not taken yet */
     struct picture *front; /* the picture the interface reads */
     int fresh;             /* ready is newer than front */
@@ -93,6 +99,8 @@ struct aos_video_surface *aos_video_surface_create(aos_video_notify_fn notify, v
     int locked = pthread_mutex_init(&s->lock, NULL) == 0;
     int ok = locked;
     for (int v = 0; ok && v < AOS_VIDEO_VIEWS; ++v) {
+        s->views[v].window.surface = s;
+        s->views[v].window.view = v;
         s->views[v].ready = calloc(1, sizeof(struct picture));
         s->views[v].front = calloc(1, sizeof(struct picture));
         ok = s->views[v].ready != NULL && s->views[v].front != NULL;
@@ -111,6 +119,10 @@ struct aos_video_surface *aos_video_surface_create(aos_video_notify_fn notify, v
     s->notify = notify;
     s->context = context;
     return s;
+}
+
+void *aos_video_surface_window_id(struct aos_video_surface *surface, enum aos_video_view view) {
+    return surface != NULL && (unsigned)view < AOS_VIDEO_VIEWS ? &surface->views[view].window : NULL;
 }
 
 void aos_video_surface_destroy(struct aos_video_surface *surface) {
@@ -215,9 +227,8 @@ static void surface_notify(struct aos_video_surface *s) {
 /* ---- the display filter ---- */
 
 struct display {
-    struct aos_video_surface *surface; /* NULL: pictures are dropped */
-    int local_view_mode;               /* -1: the preview is not shown */
-    struct picture *work[AOS_VIDEO_VIEWS];
+    struct display_window *window; /* NULL: pictures are dropped */
+    struct picture *work;
     uint8_t *scaled; /* I420 picture at the size of the view */
     size_t scaled_capacity;
 };
@@ -225,9 +236,7 @@ struct display {
 static void display_init(MSFilter *f) {
     struct display *d = calloc(1, sizeof(*d));
     if (d != NULL) {
-        for (int v = 0; v < AOS_VIDEO_VIEWS; ++v) {
-            d->work[v] = calloc(1, sizeof(struct picture));
-        }
+        d->work = calloc(1, sizeof(struct picture));
     }
     f->data = d;
 }
@@ -235,9 +244,7 @@ static void display_init(MSFilter *f) {
 static void display_uninit(MSFilter *f) {
     struct display *d = f->data;
     if (d != NULL) {
-        for (int v = 0; v < AOS_VIDEO_VIEWS; ++v) {
-            picture_free(d->work[v]);
-        }
+        picture_free(d->work);
         free(d->scaled);
         free(d);
     }
@@ -264,10 +271,11 @@ static void fit(int width, int height, int area_width, int area_height, int *out
 /* Scales and converts a YUV420P picture for a view and hands it to the
    surface. Returns 1 when the view got a new picture. Called with the
    filter locked. */
-static int show_picture(struct display *d, int view, mblk_t *m) {
+static int show_picture(struct display *d, mblk_t *m) {
+    struct display_window *window = d->window;
     MSPicture in;
     int area_width, area_height;
-    struct picture *out = d->work[view];
+    struct picture *out = d->work;
     if (out == NULL || ms_yuv_buf_init_from_mblk(&in, m) != 0) {
         return 0;
     }
@@ -278,7 +286,7 @@ static int show_picture(struct display *d, int view, mblk_t *m) {
     if (in_width <= 0 || in_height <= 0) {
         return 0;
     }
-    surface_area(d->surface, view, &area_width, &area_height);
+    surface_area(window->surface, window->view, &area_width, &area_height);
     if (area_width == 0) {
         return 0;
     }
@@ -319,50 +327,38 @@ static int show_picture(struct display *d, int view, mblk_t *m) {
         return 0;
     }
     out->valid = 1;
-    d->work[view] = surface_publish(d->surface, view, out);
+    d->work = surface_publish(window->surface, window->view, out);
     return 1;
 }
 
-static void clear_views(struct display *d) {
-    if (d->surface != NULL) {
-        int shown = 0;
-        for (int v = 0; v < AOS_VIDEO_VIEWS; ++v) {
-            shown |= surface_clear(d->surface, v);
-        }
-        if (shown) {
-            surface_notify(d->surface);
-        }
+static void clear_view(struct display *d) {
+    struct display_window *window = d->window;
+    if (window != NULL && surface_clear(window->surface, window->view)) {
+        surface_notify(window->surface);
     }
 }
 
 static void display_process(MSFilter *f) {
     struct display *d = f->data;
+    MSQueue *queue = f->inputs[0];
     ms_filter_lock(f);
-    int changed = 0;
-    for (int v = 0; v < AOS_VIDEO_VIEWS; ++v) {
-        MSQueue *queue = f->inputs[v];
-        if (queue == NULL) {
-            continue;
-        }
+    if (queue != NULL) {
         /* Only the newest picture is worth showing. */
         mblk_t *m = ms_queue_peek_last(queue);
-        if (m != NULL && d != NULL && d->surface != NULL && (v != AOS_VIDEO_PREVIEW || d->local_view_mode >= 0)) {
-            changed |= show_picture(d, v, m);
+        if (m != NULL && d != NULL && d->window != NULL && show_picture(d, m)) {
+            surface_notify(d->window->surface);
         }
         ms_queue_flush(queue);
-    }
-    if (changed) {
-        surface_notify(d->surface);
     }
     ms_filter_unlock(f);
 }
 
-/* The stream stops: the views keep no picture of it. */
+/* The stream stops: the view keeps no picture of it. */
 static void display_postprocess(MSFilter *f) {
     struct display *d = f->data;
     ms_filter_lock(f);
     if (d != NULL) {
-        clear_views(d);
+        clear_view(d);
     }
     ms_filter_unlock(f);
 }
@@ -370,14 +366,14 @@ static void display_postprocess(MSFilter *f) {
 static int display_set_window(MSFilter *f, void *arg) {
     struct display *d = f->data;
     void *id = *(void **)arg;
-    struct aos_video_surface *surface = id == WINDOW_NONE || id == WINDOW_AUTO ? NULL : id;
+    struct display_window *window = id == WINDOW_NONE || id == WINDOW_AUTO ? NULL : id;
     if (d == NULL) {
         return -1;
     }
     ms_filter_lock(f);
-    if (surface != d->surface) {
-        clear_views(d);
-        d->surface = surface;
+    if (window != d->window) {
+        clear_view(d);
+        d->window = window;
     }
     ms_filter_unlock(f);
     return 0;
@@ -386,21 +382,7 @@ static int display_set_window(MSFilter *f, void *arg) {
 static int display_get_window(MSFilter *f, void *arg) {
     struct display *d = f->data;
     ms_filter_lock(f);
-    *(void **)arg = d != NULL ? d->surface : NULL;
-    ms_filter_unlock(f);
-    return 0;
-}
-
-static int display_set_local_view_mode(MSFilter *f, void *arg) {
-    struct display *d = f->data;
-    if (d == NULL) {
-        return -1;
-    }
-    ms_filter_lock(f);
-    d->local_view_mode = *(int *)arg;
-    if (d->local_view_mode < 0 && d->surface != NULL && surface_clear(d->surface, AOS_VIDEO_PREVIEW)) {
-        surface_notify(d->surface);
-    }
+    *(void **)arg = d != NULL ? d->window : NULL;
     ms_filter_unlock(f);
     return 0;
 }
@@ -408,7 +390,6 @@ static int display_set_local_view_mode(MSFilter *f, void *arg) {
 static MSFilterMethod display_methods[] = {
     {MS_VIDEO_DISPLAY_SET_NATIVE_WINDOW_ID, display_set_window},
     {MS_VIDEO_DISPLAY_GET_NATIVE_WINDOW_ID, display_get_window},
-    {MS_VIDEO_DISPLAY_SET_LOCAL_VIEW_MODE, display_set_local_view_mode},
     {0, NULL},
 };
 
@@ -417,7 +398,7 @@ static MSFilterDesc display_desc = {
     .name = AOS_VIDEO_DISPLAY_NAME,
     .text = "Video display handing ARGB pictures to the user interface",
     .category = MS_FILTER_OTHER,
-    .ninputs = 2,
+    .ninputs = 1,
     .noutputs = 0,
     .init = display_init,
     .process = display_process,

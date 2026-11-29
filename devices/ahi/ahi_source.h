@@ -14,6 +14,8 @@
 
 #include "source.h"
 
+#define AOS_AHI_UNITS 4 /* units of ahi.device a program may open: 0 to 3 */
+
 struct aos_ahi_source {
     struct aos_audio_source source; /* what aos_ahi_register() takes */
     unsigned long unit;

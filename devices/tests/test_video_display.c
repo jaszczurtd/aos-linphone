@@ -7,7 +7,7 @@
  * Checked: the byte order of the pictures (alpha, red, green, blue), their
  * size in the area of a view with the proportions kept, also for odd sizes,
  * a hidden view, a picture the interface holds while new ones arrive, the
- * preview input and its local view mode, the end of the stream, a change of
+ * preview view when there is no remote filter, the end of the stream, a change of
  * surface, and window ids that name no surface.
  */
 #include "aos_test.h"
@@ -81,10 +81,9 @@ int main(void) {
     if (display == NULL || s == NULL) {
         return aos_test_result();
     }
-    for (int v = 0; v < AOS_VIDEO_VIEWS; ++v) {
-        ms_queue_init(&inputs[v]);
-        display->inputs[v] = &inputs[v];
-    }
+    ms_queue_init(&inputs[AOS_VIDEO_REMOTE]);
+    ms_queue_init(&inputs[AOS_VIDEO_PREVIEW]);
+    display->inputs[0] = &inputs[AOS_VIDEO_REMOTE];
     struct aos_video_frame frame;
 
     /* No window id yet: pictures go nowhere. */
@@ -95,7 +94,8 @@ int main(void) {
               "without a window id the view gets no picture");
     AOS_CHECK(ms_queue_empty(&inputs[0]), "the filter empties its input");
 
-    set_window(s);
+    void *remote_window = aos_video_surface_window_id(s, AOS_VIDEO_REMOTE);
+    set_window(remote_window);
     put_picture(0, 320, 240, RED);
     process();
     int got = aos_video_surface_get_frame(s, AOS_VIDEO_REMOTE, &frame);
@@ -152,34 +152,36 @@ int main(void) {
     AOS_CHECK(notified == before, "a negative size hides the view too");
     aos_video_surface_set_size(s, AOS_VIDEO_REMOTE, 320, 240);
 
-    /* The preview on input 1, unless the local view is off. */
+    /* Preview of a send-only stream works without an incoming filter. */
     AOS_CHECK(!aos_video_surface_get_frame(s, AOS_VIDEO_PREVIEW, &frame), "the preview has no picture at first");
     aos_video_surface_set_size(s, AOS_VIDEO_PREVIEW, 160, 120);
-    put_picture(1, 320, 240, BLUE);
-    process();
+    MSFilter *preview = ms_factory_create_filter_from_name(factory, AOS_VIDEO_DISPLAY_NAME);
+    AOS_CHECK(preview != NULL, "the preview filter is created");
+    if (preview == NULL) {
+        return aos_test_result();
+    }
+    preview->inputs[0] = &inputs[AOS_VIDEO_PREVIEW];
+    void *preview_window = aos_video_surface_window_id(s, AOS_VIDEO_PREVIEW);
+    ms_filter_call_method(preview, MS_VIDEO_DISPLAY_SET_NATIVE_WINDOW_ID, &preview_window);
+    put_picture(AOS_VIDEO_PREVIEW, 320, 240, BLUE);
+    preview->desc->process(preview);
     got = aos_video_surface_get_frame(s, AOS_VIDEO_PREVIEW, &frame);
     AOS_CHECK(got && frame.width == 160 && frame.height == 120 && all_pixels(&frame, 0, 0, 255),
-              "input 1 goes to the preview");
-    int mode = -1;
-    ms_filter_call_method(display, MS_VIDEO_DISPLAY_SET_LOCAL_VIEW_MODE, &mode);
-    AOS_CHECK(!aos_video_surface_get_frame(s, AOS_VIDEO_PREVIEW, &frame), "local view mode -1 removes the preview");
-    put_picture(1, 320, 240, BLUE);
-    process();
-    AOS_CHECK(!aos_video_surface_get_frame(s, AOS_VIDEO_PREVIEW, &frame) && ms_queue_empty(&inputs[1]),
-              "with local view mode -1 the preview stays empty");
-    mode = 0;
-    ms_filter_call_method(display, MS_VIDEO_DISPLAY_SET_LOCAL_VIEW_MODE, &mode);
+              "the preview uses input 0 on its own filter");
 
     /* The end of the stream. */
     put_picture(0, 320, 240, RED);
-    put_picture(1, 320, 240, RED);
     process();
     before = notified;
     display->desc->postprocess(display);
     AOS_CHECK(notified == before + 1, "the end of the stream tells the interface");
     AOS_CHECK(!aos_video_surface_get_frame(s, AOS_VIDEO_REMOTE, &frame) &&
-                  !aos_video_surface_get_frame(s, AOS_VIDEO_PREVIEW, &frame),
-              "after the end of the stream the views have no picture");
+                  aos_video_surface_get_frame(s, AOS_VIDEO_PREVIEW, &frame) && all_pixels(&frame, 0, 0, 255),
+              "the incoming stream can stop while the preview continues");
+    preview->desc->postprocess(preview);
+    AOS_CHECK(!aos_video_surface_get_frame(s, AOS_VIDEO_PREVIEW, &frame), "the preview is cleared when its stream stops");
+    preview->inputs[0] = NULL;
+    ms_filter_destroy(preview);
 
     /* Another surface: the old one loses its picture and is told. */
     struct aos_video_surface *other = aos_video_surface_create(NULL, NULL);
@@ -187,20 +189,20 @@ int main(void) {
     put_picture(0, 320, 240, RED);
     process();
     before = notified;
-    set_window(other);
+    set_window(aos_video_surface_window_id(other, AOS_VIDEO_REMOTE));
     put_picture(0, 320, 240, GREEN);
     process();
     got = aos_video_surface_get_frame(other, AOS_VIDEO_REMOTE, &frame);
     AOS_CHECK(notified == before + 1 && !aos_video_surface_get_frame(s, AOS_VIDEO_REMOTE, &frame),
               "a new window id takes the picture away from the old surface");
     AOS_CHECK(got && all_pixels(&frame, 0, 255, 0), "pictures then go to the new surface");
-    set_window(s);
+    set_window(remote_window);
     aos_video_surface_destroy(other);
 
     /* Window ids that name no surface. */
     void *id = NULL;
     ms_filter_call_method(display, MS_VIDEO_DISPLAY_GET_NATIVE_WINDOW_ID, &id);
-    AOS_CHECK(id == s, "the window id reads back as the surface");
+    AOS_CHECK(id == remote_window, "the window id reads back");
     set_window((void *)-1);
     ms_filter_call_method(display, MS_VIDEO_DISPLAY_GET_NATIVE_WINDOW_ID, &id);
     before = notified;
@@ -209,9 +211,7 @@ int main(void) {
     AOS_CHECK(id == NULL && notified == before && !aos_video_surface_get_frame(s, AOS_VIDEO_REMOTE, &frame),
               "the window id LINPHONE_VIDEO_DISPLAY_AUTO names no surface");
 
-    for (int v = 0; v < AOS_VIDEO_VIEWS; ++v) {
-        display->inputs[v] = NULL;
-    }
+    display->inputs[0] = NULL;
     ms_filter_destroy(display);
     aos_video_surface_destroy(s);
     ms_factory_destroy(factory);

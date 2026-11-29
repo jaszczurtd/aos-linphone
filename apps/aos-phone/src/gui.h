@@ -21,8 +21,9 @@ void aos_gui_dispose(void);
    task, which then takes the new core events. */
 void aos_gui_notify(void *context);
 
-/* The video surface the call window shows, for the video_window of struct
-   aos_core_config. It stays valid until aos_gui_dispose(). */
-void *aos_gui_video_window(void);
+struct aos_video_surface;
+
+/* The call window's video surface, valid until aos_gui_dispose(). */
+struct aos_video_surface *aos_gui_video_surface(void);
 
 #endif

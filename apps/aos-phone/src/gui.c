@@ -17,6 +17,8 @@
 #include "core.h"
 #include "lamp.h"
 #include "mui_compat.h"
+#include "settings.h"
+#include "settings_text.h"
 #include "text.h"
 #include "video.h"
 
@@ -73,6 +75,10 @@
 #define MUIM_Phone_UseAccount    PHONE_METHOD(18)
 #define MUIM_Phone_AccountForm   PHONE_METHOD(19)
 #define MUIM_Phone_CloseError    PHONE_METHOD(20)
+#define MUIM_Phone_OpenSettings  PHONE_METHOD(21)
+#define MUIM_Phone_SaveSettings  PHONE_METHOD(22)
+#define MUIM_Phone_CloseSettings PHONE_METHOD(23)
+#define MUIM_Phone_AhiPrefs      PHONE_METHOD(24)
 
 #define MAX_ACCOUNTS 8
 
@@ -102,6 +108,9 @@ enum rexx_command {
     RX_ACCOUNTS,
     RX_REMOVEACCOUNT,
     RX_USEACCOUNT,
+    RX_SETTINGS,
+    RX_DEVICES,
+    RX_SET,
     RX_QUIT,
     RX_COUNT
 };
@@ -178,11 +187,17 @@ static struct {
        counts the seconds until it is no longer watched. */
     char watch[AOS_CORE_ADDR_MAX];
     int watch_left;
+    /* The id of the save awaiting its AOS_EVENT_SETTINGS_RESULT. */
+    int settings_saving;
+    struct aos_core_settings settings_base; /* what the settings window and SET edit */
+    struct aos_core_settings settings;      /* the edited settings */
+    struct aos_core_devices devices;
     struct Hook rexx_hooks[RX_COUNT];
 } gui;
 
-/* Zune compares the command word over its own length, so no name may
-   start with an earlier, shorter one. */
+/* Zune compares the names over the length of the command word it got, so
+   a word that begins a name matches that name: a name that begins another
+   must come first (SET before SETTINGS). */
 static struct MUI_Command rexx_commands[] = {
     {"REGISTER", "IDENTITY/A,PASSWORD/A,SERVER", 3, &gui.rexx_hooks[RX_REGISTER], {0}},
     {"UNREGISTER", "IDENTITY", 1, &gui.rexx_hooks[RX_UNREGISTER], {0}},
@@ -197,6 +212,9 @@ static struct MUI_Command rexx_commands[] = {
     {"ACCOUNTS", NULL, 0, &gui.rexx_hooks[RX_ACCOUNTS], {0}},
     {"REMOVEACCOUNT", "IDENTITY/A", 1, &gui.rexx_hooks[RX_REMOVEACCOUNT], {0}},
     {"USEACCOUNT", "IDENTITY/A", 1, &gui.rexx_hooks[RX_USEACCOUNT], {0}},
+    {"SET", "KEY/A,VALUE/F", 2, &gui.rexx_hooks[RX_SET], {0}},
+    {"SETTINGS", NULL, 0, &gui.rexx_hooks[RX_SETTINGS], {0}},
+    {"DEVICES", NULL, 0, &gui.rexx_hooks[RX_DEVICES], {0}},
     {"QUIT", NULL, 0, &gui.rexx_hooks[RX_QUIT], {0}},
     {NULL, NULL, 0, NULL, {0}},
 };
@@ -273,13 +291,18 @@ static void show_error(const char *format, ...) {
             *c = ' ';
         }
     }
-    IPTR open = FALSE, account_open = FALSE;
+    IPTR open = FALSE, account_open = FALSE, settings_open = FALSE;
     get(gui.error_win, MUIA_Window_Open, &open);
     get(gui.account_win, MUIA_Window_Open, &account_open);
+    if (aos_settings_window() != NULL) {
+        get(aos_settings_window(), MUIA_Window_Open, &settings_open);
+    }
     if (open) {
         set(gui.error_win, MUIA_Window_Open, FALSE); /* to fit the new text */
     }
-    set(gui.error_win, MUIA_Window_RefWindow, (IPTR)(account_open ? gui.account_win : gui.main_win));
+    set(gui.error_win, MUIA_Window_RefWindow,
+        (IPTR)(settings_open ? aos_settings_window() : account_open ? gui.account_win
+                                                                    : gui.main_win));
     set_text(gui.error_text, shown);
     set(gui.error_win, MUIA_Window_Open, TRUE);
     set(gui.error_win, MUIA_Window_ActiveObject, (IPTR)gui.error_ok);
@@ -1159,6 +1182,98 @@ static IPTR do_open_chat(void) {
     return chat != NULL;
 }
 
+/* ---- settings ---- */
+
+/* Opens the settings window, made again with the settings and devices of
+   this moment; an open one only comes to the front. */
+static IPTR do_open_settings(void) {
+    Object *win = aos_settings_window();
+    IPTR open = FALSE;
+    if (win != NULL) {
+        get(win, MUIA_Window_Open, &open);
+    }
+    if (open) {
+        set(win, MUIA_Window_Open, TRUE);
+        return TRUE;
+    }
+    if (aos_core_get_settings(&gui.settings) != 0 || aos_core_get_devices(&gui.devices) != 0) {
+        status("the settings are not known before the core runs");
+        return FALSE;
+    }
+    struct aos_settings_actions actions = {gui.app, MUIM_Phone_SaveSettings, MUIM_Phone_CloseSettings,
+                                           MUIM_Phone_AhiPrefs};
+    /* The old window goes: the error window must not keep it as the one to
+       open over. */
+    set(gui.error_win, MUIA_Window_RefWindow, (IPTR)gui.main_win);
+    win = aos_settings_window_create(&actions, &gui.settings, &gui.devices);
+    if (win == NULL) {
+        status("cannot open the settings window");
+        return FALSE;
+    }
+    set(win, MUIA_Window_Open, TRUE);
+    return TRUE;
+}
+
+static IPTR do_save_settings(void) {
+    if (gui.settings_saving != 0) {
+        return FALSE;
+    }
+    const char *problem = aos_settings_window_read(&gui.settings_base, &gui.settings);
+    if (problem != NULL) {
+        show_error("%s", problem);
+        return FALSE;
+    }
+    int request = aos_core_apply_settings(&gui.settings_base, &gui.settings);
+    if (request < 0) {
+        status("the core is busy; try again");
+        return FALSE;
+    }
+    gui.settings_saving = request;
+    status("saving the settings");
+    return TRUE;
+}
+
+static IPTR do_close_settings(void) {
+    if (gui.settings_saving == 0 && aos_settings_window() != NULL) {
+        set(aos_settings_window(), MUIA_Window_Open, FALSE);
+    }
+    return 0;
+}
+
+static IPTR do_ahi_prefs(void) {
+    if (aos_settings_run_ahi_prefs() != 0) {
+        status("the AHI preferences program cannot be started");
+        return FALSE;
+    }
+    status("the AHI preferences apply to the next calls; reopen this window to see the new modes");
+    return TRUE;
+}
+
+/* SET <key> <value> from ARexx: one setting changed and saved. */
+static IPTR rexx_set(const char *key, const char *value, const char **problem) {
+    char utf8[AOS_CORE_ADDR_MAX];
+    if (key == NULL) {
+        *problem = "SET needs a key and a value";
+        return FALSE;
+    }
+    if (aos_core_get_settings(&gui.settings_base) != 0 || aos_core_get_devices(&gui.devices) != 0) {
+        *problem = "the settings are not known before the core runs";
+        return FALSE;
+    }
+    gui.settings = gui.settings_base;
+    aos_text_to_utf8(value, utf8, sizeof(utf8));
+    enum aos_setting_field field;
+    *problem = aos_settings_set(&gui.settings, &gui.devices, key, utf8, &field);
+    if (*problem != NULL) {
+        return FALSE;
+    }
+    if (aos_core_set_setting(field, &gui.settings) != 0) {
+        *problem = "the core is busy; try again";
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* ---- core events ---- */
 
 static void on_event(const struct aos_core_event *event) {
@@ -1281,7 +1396,27 @@ static void on_event(const struct aos_core_event *event) {
         show_call_window(); /* e.g. the Video button back to the state of the call */
         break;
     case AOS_EVENT_LOST:
-        status("%d core events were lost while the interface was busy", event->id);
+        if (gui.settings_saving != 0) {
+            gui.settings_saving = 0;
+            status("the settings save could not be confirmed");
+        } else {
+            status("%d core events were lost while the interface was busy", event->id);
+        }
+        break;
+    case AOS_EVENT_SETTINGS:
+        gui.sip_port = event->id;
+        break;
+    case AOS_EVENT_SETTINGS_RESULT:
+        if (gui.settings_saving == event->id) {
+            gui.settings_saving = 0;
+            if (event->text[0] != '\0') {
+                status("%s", event->text);
+                show_error("%s", event->text);
+            } else {
+                do_close_settings();
+                status("settings saved");
+            }
+        }
         break;
     }
 }
@@ -1302,7 +1437,8 @@ static void rexx_result(const char *text) {
 
 static IPTR do_rexx(int command, IPTR *args) {
     char a[AOS_CORE_ADDR_MAX], b[AOS_CORE_TEXT_MAX], c[AOS_CORE_ADDR_MAX];
-    char result[STATUS_MAX];
+    static char result[STATUS_MAX], text[STATUS_MAX];
+    const char *problem = NULL; /* UTF-8, added to ERROR */
     IPTR ok = TRUE;
     snprintf(result, sizeof(result), "OK");
     switch (command) {
@@ -1374,10 +1510,34 @@ static IPTR do_rexx(int command, IPTR *args) {
         }
         break;
     }
+    case RX_SETTINGS:
+    case RX_DEVICES:
+        if (aos_core_get_settings(&gui.settings) != 0 || aos_core_get_devices(&gui.devices) != 0) {
+            problem = "the settings are not known before the core runs";
+            ok = FALSE;
+        } else {
+            if (command == RX_SETTINGS) {
+                aos_settings_format(&gui.settings, text, sizeof(text));
+            } else {
+                aos_settings_format_devices(&gui.devices, text, sizeof(text));
+            }
+            aos_text_from_utf8(text, result, sizeof(result));
+        }
+        break;
+    case RX_SET:
+        /* Zune calls the hook with zeroed arguments when they do not match
+           the template. */
+        ok = rexx_set((const char *)args[0], args[1] != 0 ? (const char *)args[1] : "", &problem);
+        if (problem != NULL) {
+            status("SET %s: %s", args[0] != 0 ? (const char *)args[0] : "", problem);
+        }
+        break;
     case RX_QUIT: DoMethod(gui.app, MUIM_Application_ReturnID, MUIV_Application_ReturnID_Quit); break;
     }
     if (!ok) {
-        snprintf(result, sizeof(result), "ERROR");
+        char reason[AOS_CORE_ADDR_MAX];
+        aos_text_from_utf8(problem != NULL ? problem : "", reason, sizeof(reason));
+        snprintf(result, sizeof(result), "ERROR%s%s", problem != NULL ? " " : "", reason);
     }
     rexx_result(result);
     return ok ? RC_OK : RC_ERROR;
@@ -1415,6 +1575,10 @@ SDISPATCHER(phone_dispatcher) {
     case MUIM_Phone_Video: return do_video();
     case MUIM_Phone_SetVideo: return do_set_video((int)pmsg->arg1);
     case MUIM_Phone_Ring: return do_ring();
+    case MUIM_Phone_OpenSettings: return do_open_settings();
+    case MUIM_Phone_SaveSettings: return do_save_settings();
+    case MUIM_Phone_CloseSettings: return do_close_settings();
+    case MUIM_Phone_AhiPrefs: return do_ahi_prefs();
     }
     return DoSuperMethodA(cl, obj, msg);
 }
@@ -1423,7 +1587,7 @@ SDISPATCHER(phone_dispatcher) {
 /* ---- creation ---- */
 
 static Object *create_windows(void) {
-    Object *account_button, *call_button, *chat_button, *register_button, *unregister_button;
+    Object *account_button, *settings_button, *call_button, *chat_button, *register_button, *unregister_button;
     Object *new_account_button, *remove_account_button, *use_account_button;
 
     /* clang-format off */
@@ -1440,6 +1604,7 @@ static Object *create_windows(void) {
                     MUIA_Text_Contents, (IPTR)"no account",
                 End,
                 Child, account_button = SimpleButton("_Account..."),
+                Child, settings_button = SimpleButton("_Settings..."),
             End,
             Child, HGroup, GroupFrameT("Address"),
                 Child, gui.address_str = StringObject, StringFrame, MUIA_HorizWeight, 300,
@@ -1619,6 +1784,7 @@ static Object *create_windows(void) {
     DoMethod(gui.main_win, MUIM_Notify, MUIA_Window_CloseRequest, TRUE, app, 2, MUIM_Application_ReturnID,
              MUIV_Application_ReturnID_Quit);
     DoMethod(account_button, MUIM_Notify, MUIA_Pressed, FALSE, gui.account_win, 3, MUIM_Set, MUIA_Window_Open, TRUE);
+    DoMethod(settings_button, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_OpenSettings);
     DoMethod(gui.account_win, MUIM_Notify, MUIA_Window_CloseRequest, TRUE, MUIV_Notify_Self, 3, MUIM_Set,
              MUIA_Window_Open, FALSE);
     DoMethod(gui.error_ok, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_CloseError);
@@ -1648,8 +1814,9 @@ static Object *create_windows(void) {
 
     set(register_button, MUIA_ShortHelp, (IPTR) "Adds the account or updates it, and registers it.");
     set(unregister_button, MUIA_ShortHelp, (IPTR) "Stops registering the account; it stays saved.");
+    set(settings_button, MUIA_ShortHelp, (IPTR) "Sound, encryption, video and network.");
 
-    Object *cycle[] = {account_button, call_button, chat_button, gui.answer_button, gui.hangup_button,
+    Object *cycle[] = {account_button, settings_button, call_button, chat_button, gui.answer_button, gui.hangup_button,
                        register_button, unregister_button, new_account_button, use_account_button,
                        remove_account_button, gui.error_ok, gui.call_answer_button, gui.call_video_button,
                        gui.call_hangup_button};
@@ -1735,6 +1902,7 @@ void aos_gui_dispose(void) {
         }
         MUI_DisposeObject(gui.app);
         gui.app = NULL;
+        aos_settings_window_forget(); /* gone with the application */
     } else {
         /* Windows that never joined an application. */
         if (gui.main_win != NULL) {
@@ -1774,7 +1942,7 @@ void aos_gui_dispose(void) {
     }
 }
 
-void *aos_gui_video_window(void) {
+struct aos_video_surface *aos_gui_video_surface(void) {
     return gui.surface;
 }
 

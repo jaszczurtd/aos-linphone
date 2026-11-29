@@ -42,7 +42,7 @@ add_library(aos_phone_core STATIC src/core.c src/queue.c)
 target_compile_options(aos_phone_core PRIVATE ${AOS_PHONE_WARNINGS})
 target_link_libraries(aos_phone_core PRIVATE liblinphone aos_devices)
 
-add_executable(aos-phone src/main.c src/gui.c src/lamp.c src/text.c src/video.c)
+add_executable(aos-phone src/main.c src/gui.c src/lamp.c src/settings.c src/settings_text.c src/text.c src/video.c)
 target_compile_options(aos-phone PRIVATE ${AOS_PHONE_WARNINGS})
 target_compile_definitions(aos-phone PRIVATE ${AOS_VERSION_DEFINES})
 # The stub libraries of the system calls: AROS links them, while on
@@ -98,6 +98,10 @@ if(BUILD_TESTING)
     target_include_directories(test_queue PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
     target_compile_options(test_queue PRIVATE ${AOS_PHONE_WARNINGS})
     target_link_libraries(test_queue PRIVATE pthread)
+    # The settings as text for the ARexx commands SETTINGS, SET and DEVICES.
+    add_executable(test_settings tests/test_settings.c src/settings_text.c)
+    target_include_directories(test_settings PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+    target_compile_options(test_settings PRIVATE ${AOS_PHONE_WARNINGS})
     # The video display of the device layer, with the filter from a
     # mediastreamer2 factory.
     add_executable(test_video_display ../../devices/tests/test_video_display.c)
@@ -140,6 +144,7 @@ if(BUILD_TESTING)
     endif()
     if(AOS_TEST_RUNNER)
         add_test(NAME test_queue COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_queue>)
+        add_test(NAME test_settings COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_settings>)
         add_test(NAME test_video_display COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_video_display>)
         add_test(NAME test_capture COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_capture>)
         if(TARGET test_hw_sources)
