@@ -11,12 +11,15 @@
  * also after a reload, its size, pixel format and picture (colours, row
  * order and orientation after the conversion from RGB24), the picture
  * rate the stream asks for, and 0 pictures per second once its source
- * stops; the capture capability of the card, the rate, channels and
- * samples of its capture filter, and whole sample frames when it drops
- * the oldest sound from a source that runs ahead.
+ * stops; one AHI card per unit with the capture capability of its
+ * source, the rate, channels and samples of a capture filter, and whole
+ * sample frames when it drops the oldest sound from a source that runs
+ * ahead; the audio mode of a unit in an AHI preferences file, also after a
+ * padded chunk, and none from a cut or foreign file.
  */
 #include "aos_test.h"
 #include "ahi/ahi_sound.h"
+#include "ahi/ahi_units.h"
 #include "files/file_source.h"
 #include "video/camera.h"
 
@@ -34,6 +37,7 @@
 
 #define VIDEO_FILE "RAM:aos-test-capture.rgb"
 #define SOUND_FILE "RAM:aos-test-capture.raw"
+#define PREFS_FILE "RAM:aos-test-ahi.prefs"
 #define VIDEO_W    9 /* odd on purpose: the camera sends 8x6 */
 #define VIDEO_H    7
 #define SPLIT      4 /* first column and row of the right and bottom quarters */
@@ -527,10 +531,35 @@ static void test_camera(MSFactory *factory, struct aos_file_video *v) {
     ms_filter_destroy(reader);
 }
 
+/* The card of a unit, by the name the layer gives it. */
+static MSSndCard *unit_card(MSFactory *factory, int unit) {
+    char id[32];
+    snprintf(id, sizeof(id), "AHI: unit %d", unit);
+    return ms_snd_card_manager_get_card(ms_factory_get_snd_card_manager(factory), id);
+}
+
 static void test_capture(MSFactory *factory, struct aos_file_audio *a) {
-    MSSndCardManager *manager = ms_factory_get_snd_card_manager(factory);
-    aos_ahi_register(factory, &a->source);
-    MSSndCard *card = ms_snd_card_manager_get_card(manager, "AHI: default unit");
+    /* Only unit 2 captures, from the file. */
+    const struct aos_audio_source *sources[AOS_AHI_UNITS] = {NULL, NULL, &a->source, NULL};
+    aos_ahi_register(factory, sources);
+    int cards = 0, units_ok = 1;
+    for (const bctbx_list_t *it = ms_snd_card_manager_get_list(ms_factory_get_snd_card_manager(factory)); it != NULL;
+         it = it->next) {
+        MSSndCard *c = it->data;
+        if (strcmp(ms_snd_card_get_driver_type(c), "AHI") == 0) {
+            units_ok &= aos_ahi_card_unit(ms_snd_card_get_name(c)) == cards;
+            ++cards;
+        }
+    }
+    AOS_CHECK(cards == AOS_AHI_UNITS && units_ok, "card: one per unit of ahi.device, unit 0 first");
+    AOS_CHECK(aos_ahi_card_unit("unit 4") == -1 && aos_ahi_card_unit("unit 10") == -1 &&
+                  aos_ahi_card_unit("default unit") == -1 && aos_ahi_card_unit(NULL) == -1,
+              "card: names of other cards give no unit");
+    MSSndCard *player = unit_card(factory, 0);
+    AOS_CHECK(player != NULL && ms_snd_card_get_capabilities(player) == MS_SND_CARD_CAP_PLAYBACK &&
+                  ms_snd_card_create_reader(player) == NULL,
+              "card: a unit without a capture source only plays");
+    MSSndCard *card = unit_card(factory, 2);
     AOS_CHECK(card != NULL && (ms_snd_card_get_capabilities(card) & MS_SND_CARD_CAP_CAPTURE) &&
                   (ms_snd_card_get_capabilities(card) & MS_SND_CARD_CAP_PLAYBACK),
               "card: plays and captures with a capture source");
@@ -559,8 +588,10 @@ static void test_capture(MSFactory *factory, struct aos_file_audio *a) {
        sound. The reader thread pauses then, so this test ends instead of
        hanging the system, and the drop keeps whole frames. */
     MSFactory *eager = ms_factory_new_with_voip();
-    aos_ahi_register(eager, &eager_source);
-    card = ms_snd_card_manager_get_card(ms_factory_get_snd_card_manager(eager), "AHI: default unit");
+    const struct aos_audio_source *eager_sources[AOS_AHI_UNITS] = {&eager_source, &eager_source, &eager_source,
+                                                                   &eager_source};
+    aos_ahi_register(eager, eager_sources);
+    card = unit_card(eager, 0);
     reader = card != NULL ? ms_snd_card_create_reader(card) : NULL;
     AOS_CHECK(reader != NULL, "card: the capture filter of a source without pace is created");
     if (reader != NULL) {
@@ -577,13 +608,107 @@ static void test_capture(MSFactory *factory, struct aos_file_audio *a) {
     }
     ms_factory_destroy(eager);
 
+    /* The cards of the first factory keep the sources they were detected
+       with. */
+    card = unit_card(factory, 2);
+    AOS_CHECK(card != NULL && (ms_snd_card_get_capabilities(card) & MS_SND_CARD_CAP_CAPTURE),
+              "card: a later registration leaves the cards of another factory as they were");
+
     MSFactory *plain = ms_factory_new_with_voip();
     aos_ahi_register(plain, NULL);
-    card = ms_snd_card_manager_get_card(ms_factory_get_snd_card_manager(plain), "AHI: default unit");
+    card = unit_card(plain, 3);
     AOS_CHECK(card != NULL && ms_snd_card_get_capabilities(card) == MS_SND_CARD_CAP_PLAYBACK &&
                   ms_snd_card_create_reader(card) == NULL,
-              "card: only plays without a capture source");
+              "card: only plays without capture sources");
     ms_factory_destroy(plain);
+}
+
+/* Writes an IFF chunk header: id and size, big-endian. */
+static unsigned char *put_chunk(unsigned char *p, const char *id, unsigned long size) {
+    memcpy(p, id, 4);
+    p[4] = (unsigned char)(size >> 24);
+    p[5] = (unsigned char)(size >> 16);
+    p[6] = (unsigned char)(size >> 8);
+    p[7] = (unsigned char)size;
+    return p + 8;
+}
+
+/* An AHIU chunk of 32 bytes: the unit, the channels and the audio mode,
+   big-endian like the rest of the file. */
+static unsigned char *put_unit(unsigned char *p, int unit, unsigned long mode) {
+    p = put_chunk(p, "AHIU", 32);
+    memset(p, 0, 32);
+    p[0] = (unsigned char)unit;
+    p[3] = 2;
+    p[4] = (unsigned char)(mode >> 24);
+    p[5] = (unsigned char)(mode >> 16);
+    p[6] = (unsigned char)(mode >> 8);
+    p[7] = (unsigned char)mode;
+    return p + 32;
+}
+
+static int write_prefs(const unsigned char *data, size_t len) {
+    FILE *f = fopen(PREFS_FILE, "wb");
+    int ok = f != NULL && fwrite(data, 1, len, f) == len;
+    if (f != NULL && fclose(f) != 0) {
+        ok = 0;
+    }
+    return ok ? 0 : -1;
+}
+
+/* The preferences file as the AHI preferences program saves it: a header
+   chunk, the global settings, then one chunk per unit; a chunk of odd size
+   is padded. */
+static void test_unit_prefs(void) {
+    static unsigned char file[256];
+    unsigned char *p = put_chunk(file, "FORM", 0);
+    memcpy(p, "PREF", 4);
+    p += 4;
+    p = put_chunk(p, "PRHD", 6);
+    memset(p, 0, 6);
+    p += 6;
+    p = put_chunk(p, "AHIX", 3); /* unknown, odd size: padded to 4 */
+    memset(p, 0, 4);
+    p += 4;
+    p = put_unit(p, 0, 0x00230004UL);
+    p = put_unit(p, 2, 0x81020304UL);
+    p = put_unit(p, 2, 0x11111111UL); /* a second setting of unit 2 */
+    size_t len = (size_t)(p - file);
+    put_chunk(file, "FORM", len - 8);
+
+    unsigned long mode = 0;
+    AOS_CHECK(write_prefs(file, len) == 0, "prefs: the test file is written");
+    AOS_CHECK(aos_ahi_prefs_unit_mode(PREFS_FILE, 0, &mode) == 0 && mode == 0x00230004UL,
+              "prefs: the mode of unit 0 is read");
+    AOS_CHECK(aos_ahi_prefs_unit_mode(PREFS_FILE, 2, &mode) == 0 && mode == 0x81020304UL,
+              "prefs: the mode after a padded chunk is read, and the first setting of a unit counts");
+    mode = 7;
+    AOS_CHECK(aos_ahi_prefs_unit_mode(PREFS_FILE, 1, &mode) == -1 && mode == 7,
+              "prefs: a unit without a setting has none");
+
+    /* Cut inside the last chunk: ahi.device takes nothing from a file it
+       cannot parse to its end, not even the units before the cut. */
+    AOS_CHECK(write_prefs(file, len - 20) == 0, "prefs: the cut file is written");
+    AOS_CHECK(aos_ahi_prefs_unit_mode(PREFS_FILE, 0, &mode) == -1 &&
+                  aos_ahi_prefs_unit_mode(PREFS_FILE, 2, &mode) == -1,
+              "prefs: a cut file gives no unit");
+
+    memcpy(file + 8, "ILBM", 4);
+    AOS_CHECK(write_prefs(file, len) == 0 && aos_ahi_prefs_unit_mode(PREFS_FILE, 0, &mode) == -1,
+              "prefs: a FORM of another type is no preferences file");
+    remove(PREFS_FILE);
+    AOS_CHECK(aos_ahi_prefs_unit_mode(PREFS_FILE, 0, &mode) == -1, "prefs: a missing file gives nothing");
+}
+
+static void test_hda_units(void) {
+    struct aos_ahi_unit_info speaker = {.driver = "hdaudio", .audio_id = 0x00230004UL};
+    struct aos_ahi_unit_info microphone = {.driver = "HDAudio", .audio_id = 0x00230008UL};
+    AOS_CHECK(aos_ahi_modes_share_hda(&speaker, &microphone), "AHI: different modes of one HDAudio card conflict");
+    microphone.audio_id = 0x00231008UL;
+    AOS_CHECK(!aos_ahi_modes_share_hda(&speaker, &microphone), "AHI: separate HDAudio cards can use separate units");
+    snprintf(microphone.driver, sizeof(microphone.driver), "usbaudio");
+    microphone.audio_id = speaker.audio_id;
+    AOS_CHECK(!aos_ahi_modes_share_hda(&speaker, &microphone), "AHI: HDAudio and USB can use separate units");
 }
 
 int main(void) {
@@ -602,6 +727,8 @@ int main(void) {
         test_capture(factory, &sound);
     }
     ms_factory_destroy(factory);
+    test_unit_prefs();
+    test_hda_units();
     remove(VIDEO_FILE);
     remove(SOUND_FILE);
     pthread_mutex_destroy(&sink.lock);

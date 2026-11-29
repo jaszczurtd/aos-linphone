@@ -2,8 +2,7 @@
  * video_display - a video display for mediastreamer2 that hands the
  * pictures to the user interface.
  *
- * The display filter AOS_VIDEO_DISPLAY_NAME takes the remote picture on
- * input 0 and the local preview on input 1. It scales each picture to fit
+ * Each instance of AOS_VIDEO_DISPLAY_NAME handles one view. It scales pictures to fit
  * the size the interface gives for its view, keeping the proportions, and
  * converts it to ARGB in the MSTicker thread. The pictures go to a surface
  * that the interface creates and reads; the interface never calls
@@ -11,7 +10,8 @@
  * the notify function.
  *
  * The filter finds its surface through the native window id of
- * mediastreamer2: pass the surface to linphone_core_set_native_video_window_id()
+ * mediastreamer2. Pass the ids from aos_video_surface_window_id() to
+ * linphone_core_set_native_video_window_id() and linphone_core_set_native_preview_window_id()
  * and the filter name to linphone_core_set_video_display_filter().
  *
  * A surface can be read from any task or thread; the C library mutexes it
@@ -48,6 +48,9 @@ typedef void (*aos_video_notify_fn)(void *context);
 /* Creates a surface whose views are not shown yet (size 0 x 0). notify may
    be NULL. Returns NULL when out of memory. */
 struct aos_video_surface *aos_video_surface_create(aos_video_notify_fn notify, void *context);
+
+/* The window id for one view, valid until the surface is destroyed. */
+void *aos_video_surface_window_id(struct aos_video_surface *surface, enum aos_video_view view);
 
 /* Frees the surface. No display filter may use it any more: the calls have
    ended, or the core has stopped. */

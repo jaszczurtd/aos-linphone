@@ -7,6 +7,7 @@
 #include "queue.h"
 
 #include "ahi/ahi_sound.h"
+#include "ahi/ahi_units.h"
 #include "video/camera.h"
 #include "video/mire_camera.h"
 #include "video/video_display.h"
@@ -14,15 +15,20 @@
 
 #include "aos/net.h"
 
+#include <bctoolbox/vconnect.h>
 #include <linphone/core.h>
 #include <linphone/factory.h>
 
+#include <limits.h>
+#include <math.h>
+#include <netdb.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -39,6 +45,8 @@
 #define PATH_MAX_LEN          256
 #define MAX_LEAVING           4   /* removed accounts still unregistering */
 #define DEFAULT_DOWNLOAD_KBIT 512 /* the other side then sends VP8 at VGA size or less */
+/* [app] aos_settings_version in linphonerc: 1 since the settings window. */
+#define SETTINGS_VERSION 1
 
 enum command_type {
     CORE_CMD_REGISTER,
@@ -52,17 +60,26 @@ enum command_type {
     CORE_CMD_SNAPSHOT,
     CORE_CMD_VIDEO,
     CORE_CMD_MESSAGE,
+    CORE_CMD_SETTINGS,
     CORE_CMD_STOP
 };
 
 struct command {
     enum command_type type;
     int id;
-    int flag;                        /* CORE_CMD_VIDEO: on or off */
-    char address[AOS_CORE_ADDR_MAX]; /* identity, callee or message peer */
-    char server[AOS_CORE_ADDR_MAX];
-    char password[PASSWORD_MAX];
-    char text[AOS_CORE_TEXT_MAX]; /* message, file to play or snapshot file */
+    int flag; /* CORE_CMD_VIDEO: on or off */
+    union {
+        struct {
+            char address[AOS_CORE_ADDR_MAX]; /* identity, callee or message peer */
+            char server[AOS_CORE_ADDR_MAX];
+            char password[PASSWORD_MAX];
+            char text[AOS_CORE_TEXT_MAX]; /* message, file to play or snapshot file */
+        };
+        struct {
+            unsigned fields;
+            struct aos_core_settings values;
+        } settings;
+    };
 };
 
 struct call_slot {
@@ -88,11 +105,17 @@ static struct {
     struct aos_core_event event_storage[EVENT_CAPACITY];
     pthread_mutex_t lock; /* guards finished */
     int finished;         /* the core thread has left its loop */
+    /* The settings for the interface, under settings_lock. */
+    pthread_mutex_t settings_lock;
+    int settings_valid;                /* settings and devices are filled */
+    struct aos_core_settings settings; /* as of the last AOS_EVENT_SETTINGS */
+    struct aos_core_devices devices;
 
     /* Interface side. */
     pthread_t thread;
     int started;
     int next_message_id;
+    int next_settings_id;
 
     /* Set once before the thread starts. */
     struct aos_core_config config;
@@ -115,6 +138,22 @@ static struct {
     int vhi_cameras; /* cameras of uvc.class found at start */
     unsigned lost;
     int stop;
+    int devices_registered;        /* aos_ms_factory_init() ran for this core */
+    unsigned locked;               /* enum aos_setting_lock */
+    int saved_initiate;            /* linphonerc had [video] automatically_initiate at start */
+    struct aos_core_settings work; /* settings being read or applied */
+    struct aos_core_devices work_devices;
+    char next_camera[AOS_CORE_ADDR_MAX]; /* saved choice waiting for an idle core */
+    /* What linphonerc held for the locked settings, put back before the
+       core stops; NULL when it held nothing. */
+    char *saved_capture;
+    char *saved_camera;
+    char *saved_port;
+    /* The core's NAT policy before STUN locked it: its server, which may be
+       set while STUN is off, and whether it used STUN and ICE. */
+    char saved_stun[AOS_CORE_ADDR_MAX];
+    int saved_stun_on;
+    int saved_ice_on;
 } g;
 
 static void core_thread_only(const char *where) {
@@ -185,16 +224,24 @@ static int try_push(const struct aos_core_event *event, int wait) {
 /* Queues an event for the interface. A full queue gets EVENT_WAIT_MS to
    drain; after that, events are counted as lost, without waiting, until
    an AOS_EVENT_LOST fits in again. */
+static int publish_lost_events(void) {
+    CORE_THREAD_ONLY();
+    if (g.lost == 0) {
+        return 0;
+    }
+    struct aos_core_event lost;
+    event_init(&lost, AOS_EVENT_LOST);
+    lost.id = (int)g.lost;
+    if (try_push(&lost, 0) != 0) {
+        return 0;
+    }
+    g.lost = 0;
+    return 1;
+}
+
 static void push_event(const struct aos_core_event *event) {
     CORE_THREAD_ONLY();
-    if (g.lost > 0) {
-        struct aos_core_event lost;
-        event_init(&lost, AOS_EVENT_LOST);
-        lost.id = (int)g.lost;
-        if (try_push(&lost, 0) == 0) {
-            g.lost = 0;
-        }
-    }
+    publish_lost_events();
     if (g.lost > 0 || try_push(event, 1) != 0) {
         ++g.lost;
     }
@@ -664,8 +711,13 @@ static void do_set_default(const struct command *cmd) {
 
 /* ---- call requests ---- */
 
+static int call_sound_devices_ready(void);
+
 static void do_call(const struct command *cmd) {
     CORE_THREAD_ONLY();
+    if (!call_sound_devices_ready()) {
+        return;
+    }
     LinphoneAddress *address = linphone_core_interpret_url_2(g.core, cmd->address, FALSE);
     if (address == NULL) {
         push_error("invalid address to call");
@@ -695,6 +747,9 @@ static void do_answer(int id) {
     struct call_slot *slot = id != 0 ? find_call_id(id) : first_call_in(AOS_CALL_INCOMING);
     if (slot == NULL || slot->state != AOS_CALL_INCOMING) {
         push_error("no incoming call to answer");
+        return;
+    }
+    if (!call_sound_devices_ready()) {
         return;
     }
     LinphoneCallParams *params = create_params(slot->call);
@@ -919,6 +974,8 @@ static void do_message(const struct command *cmd) {
 
 /* ---- the thread ---- */
 
+static void publish_settings(void);
+
 static void push_started(void) {
     CORE_THREAD_ONLY();
     struct aos_core_event event;
@@ -934,72 +991,694 @@ static void push_started(void) {
     }
     push_event(&event);
     push_accounts();
+    publish_settings();
 }
 
-/* The core chooses its sound devices before the AHI card exists. Reloading
-   them makes the card the default playback device, and the capture device
-   when it captures, but keeps the empty list of ring devices: when no
-   device rings, ring on the first one that plays. */
-static void choose_ring_device(void) {
+/* ---- devices ---- */
+
+/* The devices of the program: the AHI cards, the cameras and the video
+   display. */
+static void register_devices(MSFactory *factory) {
+    CORE_THREAD_ONLY();
+    aos_ahi_register(factory, g.config.capture);
+    aos_mire_register(factory);
+    g.vhi_cameras = aos_vhi_cameras_register(factory);
+    if (g.config.extra_camera != NULL && aos_camera_register(factory, g.config.extra_camera) != 0) {
+        push_error("the extra camera could not be added");
+    }
+    aos_video_display_register(factory);
+}
+
+/* Called by liblinphone (patch 0014) once the core has created its
+   mediastreamer2 factory, before it reads its sound and video settings, so
+   that the saved choices find the devices of the program. Only the core of
+   the core thread creates one. */
+void aos_ms_factory_init(MSFactory *factory);
+void aos_ms_factory_init(MSFactory *factory) {
+    register_devices(factory);
+    g.devices_registered = 1;
+}
+
+/* Copies a value of linphonerc; NULL when it has none. */
+static char *config_dup(const char *section, const char *key) {
+    CORE_THREAD_ONLY();
+    const char *value = linphone_config_get_string(linphone_core_get_config(g.core), section, key, NULL);
+    return value != NULL ? bctbx_strdup(value) : NULL;
+}
+
+/* Puts back a value config_dup() took; NULL removes the entry. */
+static void config_restore(const char *section, const char *key, const char *value) {
+    CORE_THREAD_ONLY();
+    LinphoneConfig *config = linphone_core_get_config(g.core);
+    if (value != NULL) {
+        linphone_config_set_string(config, section, key, value);
+    } else {
+        linphone_config_clean_entry(config, section, key);
+    }
+}
+
+/* Rings on the sound device with this id; on the first device that plays
+   when id is NULL or no device has it. */
+static void set_ringer(const char *id) {
     CORE_THREAD_ONLY();
     bctbx_list_t *devices = linphone_core_get_extended_audio_devices(g.core);
-    LinphoneAudioDevice *player = NULL;
-    int ringing = 0;
+    LinphoneAudioDevice *chosen = NULL, *first = NULL;
     for (const bctbx_list_t *it = devices; it != NULL; it = bctbx_list_next(it)) {
         LinphoneAudioDevice *device = bctbx_list_get_data(it);
-        ringing |= linphone_audio_device_get_use_for_ringing(device);
-        if (player == NULL && linphone_audio_device_has_capability(device, LinphoneAudioDeviceCapabilityPlay)) {
-            player = device;
+        if (!linphone_audio_device_has_capability(device, LinphoneAudioDeviceCapabilityPlay)) {
+            continue;
+        }
+        if (first == NULL) {
+            first = device;
+        }
+        if (chosen == NULL && id != NULL && strcmp(linphone_audio_device_get_id(device), id) == 0) {
+            chosen = device;
         }
     }
-    if (!ringing && player != NULL) {
-        linphone_audio_device_set_use_for_ringing(player, TRUE);
+    if (chosen == NULL) {
+        chosen = first;
+    }
+    for (const bctbx_list_t *it = devices; it != NULL; it = bctbx_list_next(it)) {
+        LinphoneAudioDevice *device = bctbx_list_get_data(it);
+        int ring = device == chosen;
+        if ((linphone_audio_device_get_use_for_ringing(device) != 0) != ring) {
+            linphone_audio_device_set_use_for_ringing(device, ring ? TRUE : FALSE);
+        }
     }
     bctbx_list_free_with_data(devices, (bctbx_list_free_func)linphone_audio_device_unref);
 }
 
-/* Sends video from the camera whose id contains the configured name, e.g.
-   "Mire: Mire (synthetic moving picture)" for "Mire"; without a name, from
-   the first camera of uvc.class, when there is one. */
-static void choose_camera(void) {
+/* Whether any sound device rings. */
+static int has_ringer(void) {
     CORE_THREAD_ONLY();
-    if (g.camera[0] == '\0' && g.vhi_cameras > 0) {
-        copy_text(g.camera, sizeof(g.camera), "VHI:");
+    bctbx_list_t *devices = linphone_core_get_extended_audio_devices(g.core);
+    int ringing = 0;
+    for (const bctbx_list_t *it = devices; it != NULL; it = bctbx_list_next(it)) {
+        ringing |= linphone_audio_device_get_use_for_ringing(bctbx_list_get_data(it)) != 0;
     }
-    if (g.camera[0] == '\0') {
-        return;
+    bctbx_list_free_with_data(devices, (bctbx_list_free_func)linphone_audio_device_unref);
+    return ringing;
+}
+
+/* liblinphone without patch 0014 chose its devices before the devices of
+   the program existed, and reloading them makes the defaults the chosen
+   ones, also in linphonerc: keep the saved choices across the reload, in
+   the core and in linphonerc. */
+static void register_devices_late(void) {
+    CORE_THREAD_ONLY();
+    fprintf(stderr, "aos-phone: liblinphone lacks patch 0014; the devices join after the core chose its own\n");
+    char *playback = config_dup("sound", "playback_dev_id");
+    char *capture = config_dup("sound", "capture_dev_id");
+    char *ringer = config_dup("sound", "ringer_dev_id");
+    char *camera = config_dup("video", "device");
+    register_devices(linphone_core_get_ms_factory(g.core));
+    linphone_core_reload_sound_devices(g.core);
+    linphone_core_reload_video_devices(g.core);
+    if (playback != NULL) {
+        linphone_core_set_playback_device(g.core, playback);
     }
-    bctbx_list_t *cameras = linphone_core_get_video_devices_list(g.core);
-    const char *found = NULL;
-    for (const bctbx_list_t *it = cameras; it != NULL && found == NULL; it = bctbx_list_next(it)) {
+    if (capture != NULL) {
+        linphone_core_set_capture_device(g.core, capture);
+    }
+    set_ringer(ringer);
+    if (camera != NULL) {
+        linphone_core_set_video_device(g.core, camera);
+    }
+    config_restore("sound", "playback_dev_id", playback);
+    config_restore("sound", "capture_dev_id", capture);
+    config_restore("sound", "ringer_dev_id", ringer);
+    config_restore("video", "device", camera);
+    bctbx_free(playback);
+    bctbx_free(capture);
+    bctbx_free(ringer);
+    bctbx_free(camera);
+}
+
+/* The id of the first device whose id contains name, ignoring case:
+   "Mire" finds "Mire: Mire (synthetic moving picture)". */
+static const char *find_camera(const bctbx_list_t *cameras, const char *name) {
+    size_t len = strlen(name);
+    for (const bctbx_list_t *it = cameras; it != NULL; it = bctbx_list_next(it)) {
         const char *id = bctbx_list_get_data(it);
-        size_t len = strlen(g.camera);
-        for (const char *p = id; *p != '\0' && found == NULL; ++p) {
-            if (strncasecmp(p, g.camera, len) == 0) {
-                found = id;
+        for (const char *p = id; *p != '\0'; ++p) {
+            if (strncasecmp(p, name, len) == 0) {
+                return id;
             }
         }
     }
+    return NULL;
+}
+
+/* The camera of this start: the one CAMERA names (locked), else the saved
+   one, else the first camera of uvc.class. Set before the core runs, it
+   is not saved. */
+static void choose_camera(void) {
+    CORE_THREAD_ONLY();
+    const char *name = g.camera;
+    if (name[0] == '\0') {
+        const char *saved = linphone_config_get_string(linphone_core_get_config(g.core), "video", "device", NULL);
+        if (saved != NULL || g.vhi_cameras == 0) {
+            return; /* the core took the saved camera, or its default */
+        }
+        name = "VHI:";
+    }
+    bctbx_list_t *cameras = linphone_core_get_video_devices_list(g.core);
+    const char *found = find_camera(cameras, name);
     if (found == NULL || linphone_core_set_video_device(g.core, found) != 0) {
         char text[AOS_CORE_ADDR_MAX + 32];
-        snprintf(text, sizeof(text), "no camera %s; video comes from %s", g.camera,
+        snprintf(text, sizeof(text), "no camera %s; video comes from %s", name,
                  linphone_core_get_video_device(g.core) != NULL ? linphone_core_get_video_device(g.core) : "none");
         push_error(text);
     }
     bctbx_list_free_with_data(cameras, bctbx_free);
 }
 
+/* ---- settings ---- */
+
+/* The STUN server of the core's NAT policy, "" when it uses none. */
+static void read_stun(char *server, size_t size) {
+    CORE_THREAD_ONLY();
+    LinphoneNatPolicy *policy = linphone_core_get_nat_policy(g.core);
+    const char *stun = policy != NULL ? linphone_nat_policy_get_stun_server(policy) : NULL;
+    copy_text(server, size, policy != NULL && linphone_nat_policy_stun_enabled(policy) ? stun : "");
+}
+
+static void configure_stun(LinphoneNatPolicy *policy, const char *server) {
+    int on = server[0] != '\0';
+    linphone_nat_policy_set_stun_server(policy, on ? server : NULL);
+    linphone_nat_policy_enable_stun(policy, on != 0);
+    linphone_nat_policy_enable_ice(policy, on != 0);
+}
+
+/* Gives the core's NAT policy this STUN server, with ICE, or none ("").
+   The new policy is for future calls. */
+static int set_stun(const char *server) {
+    CORE_THREAD_ONLY();
+    LinphoneNatPolicy *previous = linphone_core_get_nat_policy(g.core);
+    LinphoneNatPolicy *policy = previous != NULL ? linphone_nat_policy_clone(previous)
+                                                 : linphone_core_create_nat_policy(g.core);
+    if (policy == NULL) {
+        return -1;
+    }
+    if (previous != NULL) {
+        /* The SDK clone leaves out these settings. Keep them when replacing
+           the policy so a call still gathering ICE can finish with its own. */
+        linphone_nat_policy_set_nat_v4_address(policy, linphone_nat_policy_get_nat_v4_address(previous));
+        linphone_nat_policy_set_nat_v6_address(policy, linphone_nat_policy_get_nat_v6_address(previous));
+        linphone_nat_policy_enable_tcp_turn_transport(policy, linphone_nat_policy_tcp_turn_transport_enabled(previous));
+        linphone_nat_policy_enable_tls_turn_transport(policy, linphone_nat_policy_tls_turn_transport_enabled(previous));
+    }
+    configure_stun(policy, server);
+    linphone_core_set_nat_policy(g.core, policy);
+    linphone_nat_policy_unref(policy);
+    return 0;
+}
+
+/* Puts the core's NAT policy back as apply_locked() found it and saves it. */
+static void restore_stun(void) {
+    CORE_THREAD_ONLY();
+    LinphoneNatPolicy *policy = linphone_core_get_nat_policy(g.core);
+    if (policy == NULL) {
+        return;
+    }
+    linphone_nat_policy_set_stun_server(policy, g.saved_stun[0] != '\0' ? g.saved_stun : NULL);
+    linphone_nat_policy_enable_stun(policy, g.saved_stun_on ? TRUE : FALSE);
+    linphone_nat_policy_enable_ice(policy, g.saved_ice_on ? TRUE : FALSE);
+    linphone_core_set_nat_policy(g.core, policy);
+}
+
+/* The UDP port of the settings: 0 for a random one. */
+static int saved_sip_port(void) {
+    CORE_THREAD_ONLY();
+    int port = linphone_config_get_int(linphone_core_get_config(g.core), "sip", "sip_port", LC_SIP_TRANSPORT_RANDOM);
+    return port > 0 ? port : 0;
+}
+
+static void set_sip_transport(int port) {
+    CORE_THREAD_ONLY();
+    LinphoneTransports *transports = linphone_factory_create_transports(g.factory);
+    linphone_transports_set_udp_port(transports, port);
+    linphone_transports_set_tcp_port(transports, LC_SIP_TRANSPORT_DISABLED);
+    linphone_transports_set_tls_port(transports, LC_SIP_TRANSPORT_DISABLED);
+    linphone_core_set_transports(g.core, transports);
+    linphone_transports_unref(transports);
+}
+
+static void set_sip_port(int port) {
+    set_sip_transport(port > 0 ? port : LC_SIP_TRANSPORT_RANDOM);
+}
+
+static int active_sip_port(void) {
+    CORE_THREAD_ONLY();
+    LinphoneTransports *used = linphone_core_get_transports_used(g.core);
+    int port = linphone_transports_get_udp_port(used);
+    linphone_transports_unref(used);
+    return port;
+}
+
+/* Like the SDK's UDP listener, resolve the first address of the configured
+   bind host. An exclusive probe rejects a port occupied by another phone
+   before the SDK closes the existing listener. */
+static int can_bind_sip_port(int port) {
+    CORE_THREAD_ONLY();
+    LinphoneConfig *config = linphone_core_get_config(g.core);
+    const char *host = linphone_config_get_string(config, "sip", "bind_address", "0.0.0.0");
+    const struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_DGRAM, .ai_protocol = IPPROTO_UDP, .ai_flags = AI_NUMERICSERV};
+    struct addrinfo *address = NULL;
+    char service[6];
+    snprintf(service, sizeof(service), "%u", (unsigned)port);
+    if (getaddrinfo(host, service, &hints, &address) != 0) {
+        return 0;
+    }
+    bctbx_socket_t fd = bctbx_socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+    int available = 0;
+    if (fd != (bctbx_socket_t)-1) {
+        available = bctbx_bind(fd, address->ai_addr, (socklen_t)address->ai_addrlen) == 0;
+        bctbx_socket_close(fd);
+    }
+    freeaddrinfo(address);
+    return available;
+}
+
+static const char *change_sip_port(int port) {
+    CORE_THREAD_ONLY();
+    if (linphone_core_get_calls_nb(g.core) != 0) {
+        return "end the calls before changing the SIP port";
+    }
+    int old_used = active_sip_port();
+    if (port != old_used && !can_bind_sip_port(port)) {
+        return "cannot bind the requested SIP port";
+    }
+    int old_port = saved_sip_port();
+    char *old_saved = config_dup("sip", "sip_port");
+    if (old_used <= 0 && old_port == port) {
+        /* The SDK skips an unchanged transport even if its last bind
+           failed. Clear the requested transport to let it try again. */
+        set_sip_transport(LC_SIP_TRANSPORT_DISABLED);
+    }
+    set_sip_port(port);
+    int used = active_sip_port();
+    const char *error = NULL;
+    if (used <= 0 || (port != 0 && port != used)) {
+        /* A bind can still fail between the probe and the SDK opening its
+           socket. Recover the previous port, including a random one in use. */
+        set_sip_port(old_used > 0 ? old_used : old_port);
+        config_restore("sip", "sip_port", old_saved);
+        error = old_used > 0 && active_sip_port() != old_used
+                    ? "cannot bind the requested SIP port or restore the previous one"
+                    : "cannot bind the requested SIP port";
+    }
+    bctbx_free(old_saved);
+    return error;
+}
+
+static int round_db(float db) {
+    if (isnan(db))
+        return 0;
+    if (db <= AOS_CORE_MIN_GAIN_DB)
+        return AOS_CORE_MIN_GAIN_DB;
+    if (db >= AOS_CORE_MAX_GAIN_DB)
+        return AOS_CORE_MAX_GAIN_DB;
+    return (int)(db < 0.0f ? db - 0.5f : db + 0.5f);
+}
+
+static void read_settings(struct aos_core_settings *s) {
+    CORE_THREAD_ONLY();
+    memset(s, 0, sizeof(*s));
+    copy_text(s->playback, sizeof(s->playback), linphone_core_get_playback_device(g.core));
+    copy_text(s->capture, sizeof(s->capture), linphone_core_get_capture_device(g.core));
+    bctbx_list_t *devices = linphone_core_get_extended_audio_devices(g.core);
+    for (const bctbx_list_t *it = devices; it != NULL; it = bctbx_list_next(it)) {
+        LinphoneAudioDevice *device = bctbx_list_get_data(it);
+        if (s->ringer[0] == '\0' && linphone_audio_device_get_use_for_ringing(device)) {
+            copy_text(s->ringer, sizeof(s->ringer), linphone_audio_device_get_id(device));
+        }
+    }
+    bctbx_list_free_with_data(devices, (bctbx_list_free_func)linphone_audio_device_unref);
+    s->mic_gain_db = round_db(linphone_core_get_mic_gain_db(g.core));
+    s->playback_gain_db = round_db(linphone_core_get_playback_gain_db(g.core));
+    s->echo_cancellation = linphone_core_echo_cancellation_enabled(g.core) != 0;
+    s->encryption = linphone_core_get_media_encryption(g.core) == LinphoneMediaEncryptionSRTP ? AOS_ENCRYPTION_SRTP
+                                                                                              : AOS_ENCRYPTION_NONE;
+    s->encryption_mandatory = linphone_core_is_media_encryption_mandatory(g.core) != 0;
+    copy_text(s->camera, sizeof(s->camera),
+              g.next_camera[0] != '\0' ? g.next_camera : linphone_core_get_video_device(g.core));
+    s->send_video =
+        linphone_video_activation_policy_get_automatically_initiate(linphone_core_get_video_activation_policy(g.core)) != 0;
+    s->download_kbit = linphone_core_get_download_bandwidth(g.core);
+    s->sip_port = g.locked & AOS_LOCK_PORT ? g.config.sip_port : saved_sip_port();
+    read_stun(s->stun_server, sizeof(s->stun_server));
+    s->locked = g.locked;
+}
+
+static void refresh_recording_devices(struct aos_core_devices *d) {
+    for (int i = 0; i < d->sound_count; ++i) {
+        struct aos_core_sound_device *device = &d->sound[i];
+        if (device->ahi_microphone) {
+            int unit = aos_ahi_card_unit(device->name);
+            struct aos_ahi_unit_info info;
+            device->records = unit >= 0 && aos_ahi_unit_info((unsigned)unit, &info) == 0 && info.records;
+        }
+    }
+}
+
+static void read_devices(struct aos_core_devices *d) {
+    CORE_THREAD_ONLY();
+    memset(d, 0, sizeof(*d));
+    bctbx_list_t *devices = linphone_core_get_extended_audio_devices(g.core);
+    for (const bctbx_list_t *it = devices; it != NULL && d->sound_count < AOS_CORE_MAX_DEVICES;
+         it = bctbx_list_next(it)) {
+        LinphoneAudioDevice *device = bctbx_list_get_data(it);
+        struct aos_core_sound_device *out = &d->sound[d->sound_count++];
+        copy_text(out->id, sizeof(out->id), linphone_audio_device_get_id(device));
+        copy_text(out->driver, sizeof(out->driver), linphone_audio_device_get_driver_name(device));
+        copy_text(out->name, sizeof(out->name), linphone_audio_device_get_device_name(device));
+        out->plays = linphone_audio_device_has_capability(device, LinphoneAudioDeviceCapabilityPlay) != 0;
+        out->records = linphone_audio_device_has_capability(device, LinphoneAudioDeviceCapabilityRecord) != 0;
+        out->ahi_microphone = out->records && strcmp(out->driver, "AHI") == 0 && !g.config.capture_without_echo;
+    }
+    bctbx_list_free_with_data(devices, (bctbx_list_free_func)linphone_audio_device_unref);
+    bctbx_list_t *cameras = linphone_core_get_video_devices_list(g.core);
+    for (const bctbx_list_t *it = cameras; it != NULL && d->camera_count < AOS_CORE_MAX_DEVICES;
+         it = bctbx_list_next(it)) {
+        copy_text(d->cameras[d->camera_count++], sizeof(d->cameras[0]), bctbx_list_get_data(it));
+    }
+    bctbx_list_free_with_data(cameras, bctbx_free);
+    refresh_recording_devices(d);
+}
+
+/* Hands the settings and devices to the interface. */
+static void publish_settings(void) {
+    CORE_THREAD_ONLY();
+    read_settings(&g.work);
+    read_devices(&g.work_devices);
+    pthread_mutex_lock(&g.settings_lock);
+    g.settings = g.work;
+    g.devices = g.work_devices;
+    g.settings_valid = 1;
+    pthread_mutex_unlock(&g.settings_lock);
+    struct aos_core_event event;
+    event_init(&event, AOS_EVENT_SETTINGS);
+    event.id = active_sip_port();
+    push_event(&event);
+}
+
+static const struct aos_core_sound_device *find_sound_device(const char *id) {
+    if (id == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < g.work_devices.sound_count; ++i) {
+        const struct aos_core_sound_device *device = &g.work_devices.sound[i];
+        if (strcmp(device->id, id) == 0) {
+            return device;
+        }
+    }
+    return NULL;
+}
+
+static int sound_device_ok(const char *id, int record) {
+    const struct aos_core_sound_device *device = find_sound_device(id);
+    return device != NULL && (record ? device->records : device->plays);
+}
+
+static int ahi_unit_for(const char *id) {
+    const struct aos_core_sound_device *device = find_sound_device(id);
+    return device != NULL && strcmp(device->driver, "AHI") == 0 ? aos_ahi_card_unit(device->name) : -1;
+}
+
+static int sound_devices_conflict(const char *playback, const char *capture) {
+    if (g.config.capture_without_echo) {
+        return 0; /* a file does not open an AHI unit for recording */
+    }
+    int speaker_unit = ahi_unit_for(playback);
+    int microphone_unit = ahi_unit_for(capture);
+    struct aos_ahi_unit_info speaker, microphone;
+    return speaker_unit >= 0 && microphone_unit >= 0 && speaker_unit != microphone_unit &&
+           aos_ahi_unit_info((unsigned)speaker_unit, &speaker) == 0 &&
+           aos_ahi_unit_info((unsigned)microphone_unit, &microphone) == 0 &&
+           aos_ahi_modes_share_hda(&speaker, &microphone);
+}
+
+static const char hda_conflict[] = "use the same AHI unit for playback and the microphone of this HDAudio card";
+
+static int call_sound_devices_ready(void) {
+    CORE_THREAD_ONLY();
+    /* Preferences can change after the user saves a pair of devices. */
+    read_devices(&g.work_devices);
+    const char *playback = linphone_core_get_playback_device(g.core);
+    const char *capture = linphone_core_get_capture_device(g.core);
+    if (sound_devices_conflict(playback, capture)) {
+        push_error(hda_conflict);
+        return 0;
+    }
+    const struct aos_core_sound_device *microphone = find_sound_device(capture);
+    if (microphone != NULL && microphone->ahi_microphone && !microphone->records) {
+        push_error("the selected AHI unit cannot record");
+    }
+    return 1;
+}
+
+static int camera_ok(const char *id) {
+    for (int i = 0; i < g.work_devices.camera_count; ++i) {
+        if (strcmp(g.work_devices.cameras[i], id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Setters can change the source of a running video stream. Keep the saved
+   choice separate until every call has ended. */
+static void apply_waiting_camera(void) {
+    CORE_THREAD_ONLY();
+    if (g.next_camera[0] == '\0' || linphone_core_get_calls_nb(g.core) != 0) {
+        return;
+    }
+    linphone_core_set_video_device(g.core, g.next_camera);
+    /* The setter removes this key for StaticImage. An empty key means
+       automatic selection here, so keep the exact id, also for StaticImage. */
+    linphone_config_set_string(linphone_core_get_config(g.core), "video", "device", g.next_camera);
+    g.next_camera[0] = '\0';
+}
+
+static const char *update_settings(const struct command *cmd) {
+    CORE_THREAD_ONLY();
+    LinphoneConfig *config = linphone_core_get_config(g.core);
+    if (linphone_config_is_readonly(config)) {
+        return "linphonerc is read-only";
+    }
+    const struct aos_core_settings *want = &cmd->settings.values;
+    unsigned fields = cmd->settings.fields;
+    if (g.locked & AOS_LOCK_CAPTURE)
+        fields &= ~AOS_SETTING_CAPTURE;
+    if (g.locked & AOS_LOCK_ECHO)
+        fields &= ~AOS_SETTING_ECHO;
+    if (g.locked & AOS_LOCK_CAMERA)
+        fields &= ~AOS_SETTING_CAMERA;
+    if (g.locked & AOS_LOCK_PORT)
+        fields &= ~AOS_SETTING_PORT;
+    if (g.locked & AOS_LOCK_STUN)
+        fields &= ~AOS_SETTING_STUN;
+
+    read_settings(&g.work);
+    read_devices(&g.work_devices);
+    const struct aos_core_settings *now = &g.work;
+    if ((fields & AOS_SETTING_PLAYBACK) && !sound_device_ok(want->playback, 0)) {
+        return "no such sound device to play calls";
+    }
+    if ((fields & AOS_SETTING_RINGER) && !sound_device_ok(want->ringer, 0)) {
+        return "no such sound device to ring";
+    }
+    if ((fields & AOS_SETTING_CAPTURE) && !sound_device_ok(want->capture, 1)) {
+        return "the chosen sound device cannot record";
+    }
+    if ((fields & (AOS_SETTING_PLAYBACK | AOS_SETTING_CAPTURE)) &&
+        sound_devices_conflict(fields & AOS_SETTING_PLAYBACK ? want->playback : now->playback,
+                               fields & AOS_SETTING_CAPTURE ? want->capture : now->capture)) {
+        return hda_conflict;
+    }
+    int encryption = fields & AOS_SETTING_ENCRYPTION ? want->encryption : now->encryption;
+    int mandatory = fields & AOS_SETTING_MANDATORY ? want->encryption_mandatory : now->encryption_mandatory;
+    if ((fields & (AOS_SETTING_ENCRYPTION | AOS_SETTING_MANDATORY)) && mandatory && encryption == AOS_ENCRYPTION_NONE) {
+        return "select SRTP before requiring encryption";
+    }
+    if ((fields & AOS_SETTING_CAMERA) && !camera_ok(want->camera)) {
+        return "no such camera";
+    }
+    if ((fields & AOS_SETTING_DOWNLOAD) &&
+        (want->download_kbit < 0 || want->download_kbit > AOS_CORE_MAX_DOWNLOAD_KBIT)) {
+        return "the received video limit is out of range";
+    }
+    if ((fields & AOS_SETTING_PORT) && (want->sip_port < 0 || want->sip_port > 65535)) {
+        return "the SIP port must be from 1 to 65535, or 0 for a random one";
+    }
+    if ((fields & AOS_SETTING_PORT) && (want->sip_port != now->sip_port || active_sip_port() <= 0)) {
+        const char *error = change_sip_port(want->sip_port);
+        if (error != NULL) {
+            return error;
+        }
+    }
+    if ((fields & AOS_SETTING_STUN) && set_stun(want->stun_server) != 0) {
+        return "cannot change the STUN policy";
+    }
+
+    if (fields & AOS_SETTING_PLAYBACK)
+        linphone_core_set_playback_device(g.core, want->playback);
+    if (fields & AOS_SETTING_RINGER)
+        set_ringer(want->ringer);
+    if (fields & AOS_SETTING_CAPTURE)
+        linphone_core_set_capture_device(g.core, want->capture);
+    if (fields & AOS_SETTING_MIC_GAIN)
+        linphone_core_set_mic_gain_db(g.core, (float)round_db((float)want->mic_gain_db));
+    if (fields & AOS_SETTING_PLAYBACK_GAIN) {
+        linphone_core_set_playback_gain_db(g.core, (float)round_db((float)want->playback_gain_db));
+    }
+    if (fields & AOS_SETTING_ECHO)
+        linphone_core_enable_echo_cancellation(g.core, want->echo_cancellation != 0);
+    if ((fields & AOS_SETTING_ENCRYPTION) &&
+        linphone_core_set_media_encryption(g.core, encryption == AOS_ENCRYPTION_SRTP ? LinphoneMediaEncryptionSRTP
+                                                                                     : LinphoneMediaEncryptionNone) != 0) {
+        return "this build cannot encrypt calls with SRTP";
+    }
+    if (fields & AOS_SETTING_MANDATORY)
+        linphone_core_set_media_encryption_mandatory(g.core, mandatory != 0);
+    if (fields & AOS_SETTING_CAMERA) {
+        if (strcmp(want->camera, now->camera) != 0) {
+            copy_text(g.next_camera, sizeof(g.next_camera), want->camera);
+            apply_waiting_camera();
+        }
+        linphone_config_set_string(config, "video", "device", want->camera);
+    }
+    if ((fields & AOS_SETTING_SEND_VIDEO) && want->send_video != now->send_video) {
+        LinphoneVideoActivationPolicy *policy = linphone_factory_create_video_activation_policy(g.factory);
+        linphone_video_activation_policy_set_automatically_initiate(policy, want->send_video != 0);
+        linphone_video_activation_policy_set_automatically_accept(policy, TRUE);
+        linphone_core_set_video_activation_policy(g.core, policy);
+        linphone_video_activation_policy_unref(policy);
+    }
+    if (fields & AOS_SETTING_DOWNLOAD)
+        linphone_core_set_download_bandwidth(g.core, want->download_kbit);
+    if (linphone_config_sync(config) != 0) {
+        return fields != 0 ? "changes applied, but could not save them to linphonerc"
+                           : "could not save the settings to linphonerc";
+    }
+    return NULL;
+}
+
+static void apply_settings(const struct command *cmd) {
+    CORE_THREAD_ONLY();
+    const char *error = update_settings(cmd);
+    publish_settings();
+    if (cmd->id != 0) {
+        struct aos_core_event result;
+        event_init(&result, AOS_EVENT_SETTINGS_RESULT);
+        result.id = cmd->id;
+        copy_text(result.text, sizeof(result.text), error);
+        push_event(&result);
+    } else if (error != NULL) {
+        push_error(error);
+    }
+}
+
+/* Applies what the tool types or arguments fix for this start, before the
+   core runs: liblinphone does not save these settings then, and keeps
+   what linphonerc holds for them, which restore_locked() puts back in case
+   anything saved them meanwhile. */
+static void apply_locked(void) {
+    CORE_THREAD_ONLY();
+    g.locked = 0;
+    if (g.config.sip_port_override) {
+        g.locked |= AOS_LOCK_PORT;
+        g.saved_port = config_dup("sip", "sip_port");
+    }
+    if (g.camera[0] != '\0') {
+        g.locked |= AOS_LOCK_CAMERA;
+        g.saved_camera = config_dup("video", "device");
+    }
+    if (g.config.capture_unit >= 0 || g.config.capture_without_echo) {
+        g.locked |= AOS_LOCK_CAPTURE;
+        g.saved_capture = config_dup("sound", "capture_dev_id");
+    }
+    if (g.config.capture_without_echo) {
+        g.locked |= AOS_LOCK_ECHO;
+        linphone_core_enable_echo_cancellation(g.core, FALSE);
+    }
+    if (g.config.capture_unit >= 0) {
+        read_devices(&g.work_devices);
+        const char *id = NULL;
+        for (int i = 0; i < g.work_devices.sound_count && id == NULL; ++i) {
+            const struct aos_core_sound_device *d = &g.work_devices.sound[i];
+            if (strcmp(d->driver, "AHI") == 0 && aos_ahi_card_unit(d->name) == g.config.capture_unit && d->records) {
+                id = d->id;
+            }
+        }
+        if (id != NULL && sound_devices_conflict(linphone_core_get_playback_device(g.core), id)) {
+            push_error(hda_conflict);
+        } else if (id == NULL || linphone_core_set_capture_device(g.core, id) != 0) {
+            push_error("the AHI unit for the microphone cannot record");
+        }
+    }
+    if (g.config.stun_server != NULL && g.config.stun_server[0] != '\0') {
+        g.locked |= AOS_LOCK_STUN;
+        LinphoneNatPolicy *policy = linphone_core_get_nat_policy(g.core);
+        g.saved_stun_on = policy != NULL && linphone_nat_policy_stun_enabled(policy);
+        g.saved_ice_on = policy != NULL && linphone_nat_policy_ice_enabled(policy);
+        copy_text(g.saved_stun, sizeof(g.saved_stun), policy != NULL ? linphone_nat_policy_get_stun_server(policy) : NULL);
+        if (policy != NULL) {
+            /* No calls can use the policy yet. Updating it here keeps the
+               startup override out of the configuration's next sync. */
+            configure_stun(policy, g.config.stun_server);
+        } else if (set_stun(g.config.stun_server) != 0) {
+            push_error("cannot set the STUN policy for this start");
+        }
+    }
+}
+
+/* Puts back the settings of linphonerc that the locked ones replaced for
+   this start, before the core saves its configuration for the last time. */
+static void restore_locked(void) {
+    CORE_THREAD_ONLY();
+    if (g.locked & AOS_LOCK_PORT) {
+        config_restore("sip", "sip_port", g.saved_port);
+    }
+    if (g.locked & AOS_LOCK_CAMERA) {
+        config_restore("video", "device", g.saved_camera);
+    }
+    if (g.locked & AOS_LOCK_CAPTURE) {
+        config_restore("sound", "capture_dev_id", g.saved_capture);
+    }
+    if (g.locked & AOS_LOCK_STUN) {
+        /* The core may have saved its NAT policy with the STUN of this start
+           (an account change does): save it as it was before. */
+        restore_stun();
+    }
+    bctbx_free(g.saved_port);
+    bctbx_free(g.saved_camera);
+    bctbx_free(g.saved_capture);
+    g.saved_port = g.saved_camera = g.saved_capture = NULL;
+}
+
 /* Video in both directions, shown by the AROS display filter on the surface
-   of the interface, and offered and accepted in every call. */
+   of the interface; calls accept video always and offer it as the settings
+   say, by default too. */
 static void setup_video(void) {
     CORE_THREAD_ONLY();
     linphone_core_set_video_display_filter(g.core, AOS_VIDEO_DISPLAY_NAME);
-    void *window = g.config.video_window != NULL ? g.config.video_window : LINPHONE_VIDEO_DISPLAY_NONE;
-    linphone_core_set_native_video_window_id(g.core, window);
+    void *remote = aos_video_surface_window_id(g.config.video_surface, AOS_VIDEO_REMOTE);
+    void *preview = linphone_core_self_view_enabled(g.core)
+                        ? aos_video_surface_window_id(g.config.video_surface, AOS_VIDEO_PREVIEW)
+                        : LINPHONE_VIDEO_DISPLAY_NONE;
+    linphone_core_set_native_video_window_id(g.core, remote);
+    /* A send-only stream has no remote display to feed the local preview. */
+    linphone_core_use_preview_window(g.core, TRUE);
+    linphone_core_set_native_preview_window_id(g.core, preview);
     linphone_core_enable_video_capture(g.core, TRUE);
     linphone_core_enable_video_display(g.core, TRUE);
+    int initiate = g.saved_initiate ? linphone_config_get_int(linphone_core_get_config(g.core), "video",
+                                                              "automatically_initiate", 1)
+                                    : 1;
     LinphoneVideoActivationPolicy *policy = linphone_factory_create_video_activation_policy(g.factory);
-    linphone_video_activation_policy_set_automatically_initiate(policy, TRUE);
+    linphone_video_activation_policy_set_automatically_initiate(policy, initiate ? TRUE : FALSE);
     linphone_video_activation_policy_set_automatically_accept(policy, TRUE);
     linphone_core_set_video_activation_policy(g.core, policy);
     linphone_video_activation_policy_unref(policy);
@@ -1028,49 +1707,54 @@ static int create_core(void) {
 
     char config_path[PATH_MAX_LEN + 16];
     snprintf(config_path, sizeof(config_path), "%s/linphonerc", g.data_dir);
-    g.core = linphone_factory_create_core_3(g.factory, config_path, NULL, NULL);
+    /* What linphonerc holds before the core starts writing its defaults
+       into it, e.g. media_encryption=none. */
+    LinphoneConfig *config = linphone_factory_create_config(g.factory, config_path);
+    if (config == NULL) {
+        push_error("could not read linphonerc");
+        return 0;
+    }
+    int saved_download = linphone_config_has_entry(config, "net", "download_bw");
+    /* liblinphone writes media_encryption=none on every start, and versions
+       before SETTINGS_VERSION had no way to choose: their value is no
+       choice of the user. */
+    int saved_encryption = linphone_config_get_int(config, "app", "aos_settings_version", 0) >= SETTINGS_VERSION &&
+                           linphone_config_has_entry(config, "sip", "media_encryption");
+    g.saved_initiate = linphone_config_has_entry(config, "video", "automatically_initiate");
+    /* The devices of the program join the factory of the core in
+       aos_ms_factory_init(), before the core reads its settings. */
+    g.core = linphone_factory_create_core_with_config_3(g.factory, config, NULL);
+    linphone_config_unref(config);
     if (g.core == NULL) {
         return 0;
+    }
+    if (!g.devices_registered) {
+        register_devices_late();
     }
     linphone_core_enable_ipv6(g.core, FALSE); /* AROSTCP cannot send to IPv4-mapped addresses */
     /* The other side picks the size and rate of its video from the
        bandwidth this side announces (b=AS). Without a limit a desktop client
        sends 1280x720 at 25 pictures per second, whose decoding takes the
-       whole processor of a modest machine, sound included. linphonerc can
-       set another limit ([net] download_bw); set before the core runs, this
-       default is not saved there. */
-    if (linphone_core_get_download_bandwidth(g.core) == 0) {
+       whole processor of a modest machine, sound included. Without a saved
+       value ([net] download_bw, 0 for no limit) this default applies; set
+       before the core runs, it is not saved. */
+    if (!saved_download) {
         linphone_core_set_download_bandwidth(g.core, DEFAULT_DOWNLOAD_KBIT);
     }
+    /* Without a saved choice, calls offer SRTP without requiring it: the
+       Linphone apps on linphone.org accounts refuse calls without
+       encryption, and liblinphone repeats a call refused with 488 without
+       encryption for the other side that does not take SRTP. */
+    if (!saved_encryption) {
+        linphone_core_set_media_encryption(g.core, LinphoneMediaEncryptionSRTP);
+    }
     linphone_core_set_user_agent(g.core, "aos-phone", "0.1");
-
-    /* The devices of the program join the factory after the core has
-       chosen its devices; see choose_ring_device() and choose_camera(). */
-    MSFactory *ms_factory = linphone_core_get_ms_factory(g.core);
-    aos_ahi_register(ms_factory, g.config.capture);
-    aos_mire_register(ms_factory);
-    g.vhi_cameras = aos_vhi_cameras_register(ms_factory);
-    if (g.config.extra_camera != NULL && aos_camera_register(ms_factory, g.config.extra_camera) != 0) {
-        push_error("the extra camera could not be added");
-    }
-    aos_video_display_register(ms_factory);
-    linphone_core_reload_sound_devices(g.core);
-    linphone_core_reload_video_devices(g.core);
-    choose_ring_device();
     setup_video();
-    if (g.config.capture_without_echo) {
-        /* Before linphone_core_start(): the core saves the setting only
-           once it runs. */
-        linphone_core_enable_echo_cancellation(g.core, FALSE);
-    }
+    apply_locked();
 
-    /* SIP over UDP only, on the configured port or a random one. */
-    LinphoneTransports *transports = linphone_factory_create_transports(g.factory);
-    linphone_transports_set_udp_port(transports, g.config.sip_port > 0 ? g.config.sip_port : LC_SIP_TRANSPORT_RANDOM);
-    linphone_transports_set_tcp_port(transports, LC_SIP_TRANSPORT_DISABLED);
-    linphone_transports_set_tls_port(transports, LC_SIP_TRANSPORT_DISABLED);
-    linphone_core_set_transports(g.core, transports);
-    linphone_transports_unref(transports);
+    /* SIP over UDP only, on the port of this start, the saved one or a
+       random one. Set before the core runs, it is not saved. */
+    set_sip_port(g.locked & AOS_LOCK_PORT ? g.config.sip_port : saved_sip_port());
 
     /* The linphone resolver would look for /etc/resolv.conf. */
     char servers[4][AOS_NET_ADDRSTRLEN];
@@ -1082,16 +1766,6 @@ static int create_core(void) {
     linphone_core_set_dns_servers(g.core, dns);
     bctbx_list_free(dns);
 
-    /* ICE with a STUN server for every account without a policy of its own. */
-    if (g.config.stun_server != NULL && g.config.stun_server[0] != '\0') {
-        LinphoneNatPolicy *policy = linphone_core_create_nat_policy(g.core);
-        linphone_nat_policy_set_stun_server(policy, g.config.stun_server);
-        linphone_nat_policy_enable_stun(policy, TRUE);
-        linphone_nat_policy_enable_ice(policy, TRUE);
-        linphone_core_set_nat_policy(g.core, policy);
-        linphone_nat_policy_unref(policy);
-    }
-
     LinphoneCoreCbs *cbs = linphone_factory_create_core_cbs(g.factory);
     linphone_core_cbs_set_call_state_changed(cbs, on_call_state);
     linphone_core_cbs_set_account_registration_state_changed(cbs, on_account_state);
@@ -1100,10 +1774,18 @@ static int create_core(void) {
     linphone_core_cbs_unref(cbs);
 
     if (linphone_core_start(g.core) != 0) {
+        restore_locked();
         linphone_core_unref(g.core);
         g.core = NULL;
         return 0;
     }
+    /* A saved ring device that no longer exists (e.g. "AHI: default unit"
+       of versions before one card per unit) leaves no device ringing: ring
+       on the first one that plays. The core runs, so it saves the choice. */
+    if (!has_ringer()) {
+        set_ringer(NULL);
+    }
+    linphone_config_set_int(linphone_core_get_config(g.core), "app", "aos_settings_version", SETTINGS_VERSION);
     return 1;
 }
 
@@ -1121,6 +1803,7 @@ static void run_command(struct command *cmd) {
     case CORE_CMD_SNAPSHOT: do_snapshot(cmd); break;
     case CORE_CMD_VIDEO: do_set_video(cmd); break;
     case CORE_CMD_MESSAGE: do_message(cmd); break;
+    case CORE_CMD_SETTINGS: apply_settings(cmd); break;
     case CORE_CMD_STOP: g.stop = 1; break;
     }
     memset(cmd->password, 0, sizeof(cmd->password));
@@ -1151,6 +1834,7 @@ static void destroy_core(void) {
             g.leaving[i][0] = '\0';
         }
     }
+    restore_locked();
     linphone_core_stop(g.core);
     for (int i = 0; i < AOS_CORE_MAX_CALLS; ++i) {
         if (g.calls[i].id != 0) {
@@ -1171,14 +1855,22 @@ static void *core_main(void *arg) {
         push_event(&event);
     } else {
         push_started();
+        if (active_sip_port() <= 0) {
+            push_error("could not open the SIP UDP port");
+        }
         struct timespec levels;
         clock_gettime(CLOCK_MONOTONIC, &levels);
         while (!g.stop) {
             struct command cmd;
             while (!g.stop && aos_queue_pop(&g.commands, &cmd)) {
+                apply_waiting_camera();
                 run_command(&cmd);
             }
             linphone_core_iterate(g.core);
+            apply_waiting_camera();
+            if (publish_lost_events()) {
+                g.config.notify(g.config.context);
+            }
             if (elapsed_ms(&levels) >= LEVELS_INTERVAL_MS) {
                 report_levels();
                 clock_gettime(CLOCK_MONOTONIC, &levels);
@@ -1214,6 +1906,9 @@ int aos_core_start(const struct aos_core_config *config) {
         return -1;
     }
     pthread_mutex_init(&g.lock, NULL);
+    pthread_mutex_init(&g.settings_lock, NULL);
+    g.settings_valid = 0;
+    g.next_camera[0] = '\0';
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -1221,6 +1916,7 @@ int aos_core_start(const struct aos_core_config *config) {
     int rc = pthread_create(&g.thread, &attr, core_main, NULL);
     pthread_attr_destroy(&attr);
     if (rc != 0) {
+        pthread_mutex_destroy(&g.settings_lock);
         pthread_mutex_destroy(&g.lock);
         aos_queue_destroy(&g.events);
         aos_queue_destroy(&g.commands);
@@ -1253,6 +1949,7 @@ void aos_core_stop(void) {
     }
     pthread_join(g.thread, NULL);
     g.started = 0;
+    pthread_mutex_destroy(&g.settings_lock);
     pthread_mutex_destroy(&g.lock);
     aos_queue_destroy(&g.events);
     aos_queue_destroy(&g.commands);
@@ -1342,4 +2039,83 @@ int aos_core_send_message(const char *peer, const char *text) {
     copy_text(cmd.address, sizeof(cmd.address), peer);
     copy_utf8(cmd.text, sizeof(cmd.text), text);
     return push_command(&cmd) == 0 ? cmd.id : -1;
+}
+
+int aos_core_get_settings(struct aos_core_settings *out) {
+    if (!g.started) {
+        memset(out, 0, sizeof(*out));
+        return -1;
+    }
+    pthread_mutex_lock(&g.settings_lock);
+    int valid = g.settings_valid;
+    if (valid) {
+        *out = g.settings;
+    } else {
+        memset(out, 0, sizeof(*out));
+    }
+    pthread_mutex_unlock(&g.settings_lock);
+    return valid ? 0 : -1;
+}
+
+int aos_core_get_devices(struct aos_core_devices *out) {
+    if (!g.started) {
+        memset(out, 0, sizeof(*out));
+        return -1;
+    }
+    pthread_mutex_lock(&g.settings_lock);
+    int valid = g.settings_valid;
+    if (valid) {
+        *out = g.devices;
+    } else {
+        memset(out, 0, sizeof(*out));
+    }
+    pthread_mutex_unlock(&g.settings_lock);
+    if (valid) {
+        refresh_recording_devices(out);
+    }
+    return valid ? 0 : -1;
+}
+
+static int queue_settings(unsigned fields, const struct aos_core_settings *settings, int id) {
+    struct command cmd = {.type = CORE_CMD_SETTINGS, .id = id};
+    cmd.settings.fields = fields;
+    cmd.settings.values = *settings;
+    return push_command(&cmd) == 0 ? id : -1;
+}
+
+int aos_core_apply_settings(const struct aos_core_settings *base, const struct aos_core_settings *settings) {
+    unsigned fields = 0;
+    if (strcmp(base->playback, settings->playback) != 0)
+        fields |= AOS_SETTING_PLAYBACK;
+    if (strcmp(base->ringer, settings->ringer) != 0)
+        fields |= AOS_SETTING_RINGER;
+    if (strcmp(base->capture, settings->capture) != 0)
+        fields |= AOS_SETTING_CAPTURE;
+    if (base->mic_gain_db != settings->mic_gain_db)
+        fields |= AOS_SETTING_MIC_GAIN;
+    if (base->playback_gain_db != settings->playback_gain_db)
+        fields |= AOS_SETTING_PLAYBACK_GAIN;
+    if (base->echo_cancellation != settings->echo_cancellation)
+        fields |= AOS_SETTING_ECHO;
+    if (base->encryption != settings->encryption)
+        fields |= AOS_SETTING_ENCRYPTION;
+    if (base->encryption_mandatory != settings->encryption_mandatory)
+        fields |= AOS_SETTING_MANDATORY;
+    if (strcmp(base->camera, settings->camera) != 0)
+        fields |= AOS_SETTING_CAMERA;
+    if (base->send_video != settings->send_video)
+        fields |= AOS_SETTING_SEND_VIDEO;
+    if (base->download_kbit != settings->download_kbit)
+        fields |= AOS_SETTING_DOWNLOAD;
+    if (base->sip_port != settings->sip_port)
+        fields |= AOS_SETTING_PORT;
+    if (strcmp(base->stun_server, settings->stun_server) != 0)
+        fields |= AOS_SETTING_STUN;
+
+    g.next_settings_id = g.next_settings_id == INT_MAX ? 1 : g.next_settings_id + 1;
+    return queue_settings(fields, settings, g.next_settings_id);
+}
+
+int aos_core_set_setting(enum aos_setting_field field, const struct aos_core_settings *settings) {
+    return queue_settings(field, settings, 0);
 }

@@ -1,0 +1,168 @@
+diff --git a/bctoolbox/src/vfs/vfs.c b/bctoolbox/src/vfs/vfs.c
+--- a/bctoolbox/src/vfs/vfs.c
++++ b/bctoolbox/src/vfs/vfs.c
+@@ -153,8 +153,9 @@
+ 	pFile->fSize =
+ 	    0; // set it to 0 now so when we call write it won't enter in an infinite loop(as write will call flush)
+ 	ssize_t r = bctbx_file_write(pFile, pFile->fPage, fSize, pFile->fPageOffset);
+-	if (r < 0) { // something went wrong, restore the page size
++	if (r != (ssize_t)fSize) { // something went wrong, restore the page size
+ 		pFile->fSize = fSize;
++		return BCTBX_VFS_ERROR;
+ 	}
+ 	return r;
+ }
+@@ -189,9 +190,7 @@
+ int bctbx_file_close(bctbx_vfs_file_t *pFile) {
+ 	int ret = BCTBX_VFS_ERROR;
+ 	if (pFile) {
+-		if (bctbx_file_flush(pFile) < 0) {
+-			return BCTBX_VFS_ERROR;
+-		}
++		int flush_failed = bctbx_file_flush(pFile) < 0;
+ 		/* clean the fprint and getline cache as they might hold the plain version of an encrypted file */
+ 		if (bctbx_file_is_encrypted(pFile)) {
+ 			bctbx_clean(pFile->fPage, BCTBX_VFS_PRINTF_PAGE_SIZE);
+@@ -202,6 +201,7 @@
+ 		if (ret != 0) {
+ 			bctbx_error("bctbx_file_close: Error %s freeing file handle anyway", strerror(-(ret)));
+ 		}
++		if (flush_failed) ret = BCTBX_VFS_ERROR;
+ 	}
+ 	bctbx_free(pFile);
+ 	return ret;
+@@ -294,9 +294,9 @@
+ 			pFile->fSize = 0;               // cache empty: so the write try to flush it as we are already doing it
+ 			r = bctbx_file_write(pFile, buf, fSizeBkp + count, pFile->fPageOffset); // write all
+ 			bctbx_free(buf);
+-			if (r < 0) {
++			if (r != (ssize_t)(fSizeBkp + count)) {
+ 				pFile->fSize = fSizeBkp;
+-				return r;
++				return BCTBX_VFS_ERROR;
+ 			}
+ 			pFile->offset += (off_t)count;
+ 			return (ssize_t)count;
+@@ -304,7 +304,8 @@
+ 		// no cache and more than one page to write, just write it
+ 		r = bctbx_file_write(pFile, ret, count, pFile->offset);
+ 		bctbx_free(ret);
+-		if (r > 0) pFile->offset += (off_t)r;
++		if (r != (ssize_t)count) return BCTBX_VFS_ERROR;
++		pFile->offset += (off_t)r;
+ 	}
+ 	return r;
+ }
+diff --git a/liblinphone/coreapi/lpconfig.c b/liblinphone/coreapi/lpconfig.c
+--- a/liblinphone/coreapi/lpconfig.c
++++ b/liblinphone/coreapi/lpconfig.c
+@@ -109,6 +109,7 @@
+ 	bool_t modified;
+ 	bool_t readonly;
+ 	bool_t abort_sync;
++	bool_t write_failed;
+ };
+ 
+ static bool_t simulate_read_failure;
+@@ -974,39 +975,36 @@
+ 	}
+ }
+ 
+-void lp_item_write(LpItem *item, LpConfig *lpconfig) {
+-	int ret = -1;
++static void lp_item_write(LpItem *item, LpConfig *lpconfig) {
++	ssize_t written;
+ 	if (item->is_comment) {
+-		ret = (int)bctbx_file_fprintf(lpconfig->pFile, 0, "%s\n", item->value);
+-
++		written = bctbx_file_fprintf(lpconfig->pFile, 0, "%s\n", item->value);
+ 	} else if (item->value && item->value[0] != '\0') {
+-		ret = (int)bctbx_file_fprintf(lpconfig->pFile, 0, "%s=%s\n", item->key, item->value);
++		written = bctbx_file_fprintf(lpconfig->pFile, 0, "%s=%s\n", item->key, item->value);
+ 	} else {
+ 		ms_warning("Not writing item %s to file, it is empty", item->key);
++		return;
+ 	}
+-	if (ret < 0) {
+-		ms_error("lp_item_write : not writing item to file");
+-	}
++	if (written < 0) lpconfig->write_failed = TRUE;
+ }
+ 
+-void lp_section_param_write(LpSectionParam *param, LpConfig *lpconfig) {
++static void lp_section_param_write(LpSectionParam *param, LpConfig *lpconfig) {
+ 	if (param->value && param->value[0] != '\0') {
+-		bctbx_file_fprintf(lpconfig->pFile, 0, " %s=%s", param->key, param->value);
+-
++		if (bctbx_file_fprintf(lpconfig->pFile, 0, " %s=%s", param->key, param->value) < 0)
++			lpconfig->write_failed = TRUE;
+ 	} else {
+ 		ms_warning("Not writing param %s to file, it is empty", param->key);
+ 	}
+ }
+ 
+-void lp_section_write(LpSection *sec, LpConfig *lpconfig) {
+-	if (bctbx_file_fprintf(lpconfig->pFile, 0, "[%s", sec->name) < 0)
+-		ms_error("lp_section_write : write error on %s", sec->name);
++static void lp_section_write(LpSection *sec, LpConfig *lpconfig) {
++	if (bctbx_file_fprintf(lpconfig->pFile, 0, "[%s", sec->name) < 0) lpconfig->write_failed = TRUE;
+ 	bctbx_list_for_each2(sec->params, (void (*)(void *, void *))lp_section_param_write, (void *)lpconfig);
+ 
+-	if (bctbx_file_fprintf(lpconfig->pFile, 0, "]\n") < 0) ms_error("lp_section_write : write error ");
++	if (bctbx_file_fprintf(lpconfig->pFile, 0, "]\n") < 0) lpconfig->write_failed = TRUE;
+ 	bctbx_list_for_each2(sec->items, (void (*)(void *, void *))lp_item_write, (void *)lpconfig);
+ 
+-	if (bctbx_file_fprintf(lpconfig->pFile, 0, "\n") < 0) ms_error("lp_section_write : write error");
++	if (bctbx_file_fprintf(lpconfig->pFile, 0, "\n") < 0) lpconfig->write_failed = TRUE;
+ }
+ 
+ void linphone_config_simulate_read_failure(bool_t value) {
+@@ -1020,7 +1018,7 @@
+ LinphoneStatus linphone_config_sync(LpConfig *lpconfig) {
+ 	bctbx_vfs_file_t *pFile = NULL;
+ 	if (lpconfig->filename == NULL) return -1;
+-	if (lpconfig->readonly) return 0;
++	if (lpconfig->readonly) return -1;
+ 
+ #ifndef _WIN32
+ 	/* don't create group/world-accessible files */
+@@ -1029,21 +1027,27 @@
+ 	if (lpconfig->tmpfilename) pFile = bctbx_file_open(lpconfig->g_bctbx_vfs, lpconfig->tmpfilename, "w");
+ 	lpconfig->pFile = pFile;
+ 	if (pFile == NULL) {
+-		ms_warning("Could not write %s ! Maybe it is read-only. Configuration will not be saved.", lpconfig->filename);
+-		lpconfig->readonly = TRUE;
++		ms_warning("Could not open %s for writing", lpconfig->tmpfilename);
+ 		return -1;
+ 	}
+ 
+ 	if (lpconfig->abort_sync) {
+ 		ms_warning("linphone_config_sync(): simulating crash during file writing, leaving an empty file.");
+ 		bctbx_file_close(pFile);
++		lpconfig->pFile = NULL;
+ 		return -1;
+ 	}
+ 
++	lpconfig->write_failed = FALSE;
+ 	bctbx_list_for_each2(lpconfig->sections, (void (*)(void *, void *))lp_section_write, (void *)lpconfig);
+-	bctbx_file_sync(pFile);
+-	bctbx_file_close(pFile);
++	int sync_status = bctbx_file_sync(pFile);
++	int close_status = bctbx_file_close(pFile);
+ 	lpconfig->pFile = NULL;
++	if (lpconfig->write_failed || sync_status != 0 || close_status != 0) {
++		ms_error("Cannot write configuration to %s", lpconfig->tmpfilename);
++		remove(lpconfig->tmpfilename);
++		return -1;
++	}
+ 
+ #ifdef RENAME_REQUIRES_NONEXISTENT_NEW_PATH
+ 	/* On windows, rename() does not accept that the newpath is an existing file, while it is accepted on Unix.
+@@ -1054,6 +1058,7 @@
+ #endif
+ 	if (rename(lpconfig->tmpfilename, lpconfig->filename) != 0) {
+ 		ms_error("Cannot rename %s into %s: %s", lpconfig->tmpfilename, lpconfig->filename, strerror(errno));
++		return -1;
+ 	}
+ 	lpconfig->modified = FALSE;
+ 	return 0;

@@ -32,6 +32,9 @@ and video calls. It:
 - sends your voice from the microphone and your picture from a USB camera,
   and plays the other side's voice and shows their picture;
 - turns the video of a call on and off;
+- lets you choose the AHI units for the speaker, the ring tone and the
+  microphone, the camera, the media encryption (SRTP by default) and the
+  network settings in a settings window;
 - sends and receives text messages;
 - records calls and plays sound files into them;
 - comes for AROS/MorphOS as LHA and ZIP archives with icons, ready to unpack.

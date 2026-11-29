@@ -1,12 +1,14 @@
 /*
- * AHI playback and capture for mediastreamer2. The playback filter runs in
- * the MSTicker thread and only queues the samples; its writer thread feeds
- * ahi.device, which paces the output at the sample rate of the stream. The
- * capture filter works the other way round: its reader thread takes the
- * samples from the capture source, which paces them, and queues them for
- * the filter.
+ * AHI playback and capture for mediastreamer2, one card per unit of
+ * ahi.device. The playback filter runs in the MSTicker thread and only
+ * queues the samples; its writer thread feeds the unit of its card, which
+ * paces the output at the sample rate of the stream. The capture filter
+ * works the other way round: its reader thread takes the samples from the
+ * capture source of its card, which paces them, and queues them for the
+ * filter.
  */
 #include "ahi_sound.h"
+#include "ahi/ahi_units.h"
 
 #include <mediastreamer2/msfilter.h>
 #include <mediastreamer2/msqueue.h>
@@ -22,6 +24,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -119,7 +122,7 @@ static void *writer_main(void *arg) {
         ms_error("AosAhiWrite: cannot open %s unit %lu", AHINAME, (unsigned long)out->unit);
     } else {
         CopyMem(req[0], req[1], sizeof(struct AHIRequest));
-        ms_message("AosAhiWrite: playing at %d Hz, %d channel(s)", rate, nchannels);
+        ms_message("AosAhiWrite: unit %lu playing at %d Hz, %d channel(s)", (unsigned long)out->unit, rate, nchannels);
         pthread_mutex_lock(&out->lock);
         out->task = FindTask(NULL);
         pthread_mutex_unlock(&out->lock);
@@ -568,7 +571,7 @@ static MSFilterMethod ahi_read_methods[] = {
 static MSFilterDesc ahi_read_desc = {
     .id = MS_FILTER_PLUGIN_ID,
     .name = "AosAhiRead",
-    .text = "Sound capture of the AROS AHI card from an aos-linphone sound source",
+    .text = "Sound capture of an AHI unit from an aos-linphone sound source",
     .category = MS_FILTER_OTHER,
     .ninputs = 0,
     .noutputs = 1,
@@ -580,25 +583,43 @@ static MSFilterDesc ahi_read_desc = {
     .methods = ahi_read_methods,
 };
 
-/* ---- the card ---- */
+/* ---- the cards ---- */
 
-/* The capture source of the cards detected from now on, in every factory:
-   a program has one. */
-static const struct aos_audio_source *capture_source;
+/* What a card holds: the unit it plays through and the source it captures
+   from, as they were when the card was detected. */
+struct ahi_card {
+    ULONG unit;
+    const struct aos_audio_source *capture; /* NULL: the card only plays */
+};
+
+/* The capture sources of the cards detected from now on, in every factory:
+   a program has one set. */
+static const struct aos_audio_source *capture_sources[AOS_AHI_UNITS];
 
 static MSFilter *ahi_create_writer(MSSndCard *card) {
-    return ms_factory_create_filter_from_desc(ms_snd_card_get_factory(card), &ahi_write_desc);
+    const struct ahi_card *c = card->data;
+    MSFilter *f = ms_factory_create_filter_from_desc(ms_snd_card_get_factory(card), &ahi_write_desc);
+    if (f != NULL) {
+        ((struct ahi_out *)f->data)->unit = c->unit;
+    }
+    return f;
 }
 
 static MSFilter *ahi_create_reader(MSSndCard *card) {
-    if (card->data == NULL) {
+    const struct ahi_card *c = card->data;
+    if (c->capture == NULL) {
         return NULL;
     }
     MSFilter *f = ms_factory_create_filter_from_desc(ms_snd_card_get_factory(card), &ahi_read_desc);
     if (f != NULL) {
-        ((struct ahi_in *)f->data)->source = card->data;
+        ((struct ahi_in *)f->data)->source = c->capture;
     }
     return f;
+}
+
+static void ahi_card_uninit(MSSndCard *card) {
+    ms_free(card->data);
+    card->data = NULL;
 }
 
 static void ahi_detect(MSSndCardManager *manager);
@@ -608,19 +629,31 @@ static MSSndCardDesc ahi_card_desc = {
     .detect = ahi_detect,
     .create_reader = ahi_create_reader,
     .create_writer = ahi_create_writer,
+    .uninit = ahi_card_uninit,
 };
 
 static void ahi_detect(MSSndCardManager *manager) {
-    MSSndCard *card = ms_snd_card_new_with_name(&ahi_card_desc, "default unit");
-    card->capabilities = MS_SND_CARD_CAP_PLAYBACK;
-    if (capture_source != NULL) {
-        card->capabilities |= MS_SND_CARD_CAP_CAPTURE;
-        card->data = (void *)capture_source;
+    for (ULONG unit = 0; unit < AOS_AHI_UNITS; ++unit) {
+        char name[sizeof(AOS_AHI_CARD_NAME_PREFIX) + 4];
+        snprintf(name, sizeof(name), AOS_AHI_CARD_NAME_PREFIX "%lu", (unsigned long)unit);
+        MSSndCard *card = ms_snd_card_new_with_name(&ahi_card_desc, name);
+        struct ahi_card *c = ms_new0(struct ahi_card, 1);
+        c->unit = unit;
+        c->capture = capture_sources[unit];
+        card->data = c;
+        card->capabilities = MS_SND_CARD_CAP_PLAYBACK;
+        if (c->capture != NULL) {
+            card->capabilities |= MS_SND_CARD_CAP_CAPTURE;
+        }
+        /* Unit 0 first: the default card of mediastreamer2 is the first one
+           that plays, and the default unit of AHI is 0. */
+        ms_snd_card_manager_add_card(manager, card);
     }
-    ms_snd_card_manager_add_card(manager, card);
 }
 
-void aos_ahi_register(MSFactory *factory, const struct aos_audio_source *capture) {
-    capture_source = capture;
+void aos_ahi_register(MSFactory *factory, const struct aos_audio_source *const capture[AOS_AHI_UNITS]) {
+    for (int unit = 0; unit < AOS_AHI_UNITS; ++unit) {
+        capture_sources[unit] = capture != NULL ? capture[unit] : NULL;
+    }
     ms_snd_card_manager_register_desc(ms_factory_get_snd_card_manager(factory), &ahi_card_desc);
 }

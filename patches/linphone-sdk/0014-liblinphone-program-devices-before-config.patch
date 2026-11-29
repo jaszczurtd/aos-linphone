@@ -1,0 +1,28 @@
+diff --git a/liblinphone/coreapi/linphonecore.c b/liblinphone/coreapi/linphonecore.c
+index 7f56e6fc1a6..db8cd071fc7 100644
+--- a/liblinphone/coreapi/linphonecore.c
++++ b/liblinphone/coreapi/linphonecore.c
+@@ -175,6 +175,13 @@ extern "C" void libmsandroidcamera2_init(MSFactory *factory);
+ #ifdef HAVE_STATIC_MSWEBRTC
+ extern "C" void libmswebrtc_init(MSFactory *factory);
+ #endif
++#if defined(__AROS__) || defined(__MORPHOS__)
++/* Defined by a program that has devices of its own (sound cards, cameras,
++   filters): called with each new factory, before the core reads its sound
++   and video settings, so that saved device choices find these devices.
++   Weak, so programs without it link unchanged. */
++extern "C" void aos_ms_factory_init(MSFactory *factory) __attribute__((weak));
++#endif
+ 
+ inline OrtpLogLevel operator|=(OrtpLogLevel a, OrtpLogLevel b) {
+ 	int ia = static_cast<int>(a);
+@@ -3513,6 +3520,9 @@ static void linphone_core_init(LinphoneCore *lc,
+ #endif
+ #ifdef HAVE_STATIC_MSWEBRTC
+ 		libmswebrtc_init(lc->factory);
++#endif
++#if defined(__AROS__) || defined(__MORPHOS__)
++		if (aos_ms_factory_init != NULL) aos_ms_factory_init(lc->factory);
+ #endif
+ 	}
+ 	lc->sal->setFactory(lc->factory);

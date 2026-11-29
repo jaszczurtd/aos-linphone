@@ -22,9 +22,14 @@ aos-phone [DATA=<directory>] [PORT=<number>] [RECORD=<directory>]
 - `DATA`: where the program keeps its settings, including the account and
   its password; default `PROGDIR:aos-phone-data`. Give a directory, not the
   root of a volume.
-- `PORT`: the UDP port for SIP; by default a random free one. A fixed port
-  helps when others call this computer by its IP address, without a SIP
-  server.
+
+`PORT`, `CAMERA`, `MICUNIT`, `STUN` and `TESTSOUND` set things the
+[settings window](#settings) also sets, but only for this start: the window
+shows them greyed out, and the saved settings stay as they were.
+
+- `PORT`: the UDP port for SIP. Use `PORT=0` to choose a random free port
+  for this start, or omit it to use the saved setting. A fixed port helps
+  when others call this computer by its IP address, without a SIP server.
 - `RECORD`: records every call to a WAV file in this directory, both sides
   mixed, from the moment the call connects; by default nothing is recorded.
   The program creates the directory when it is missing and names the files
@@ -33,31 +38,35 @@ aos-phone [DATA=<directory>] [PORT=<number>] [RECORD=<directory>]
   `VHI` a USB camera of `uvc.class`, `Mire` a moving test picture,
   `StaticImage` a still picture and `File` the pictures of `TESTVIDEO`.
   Without it, calls use the `TESTVIDEO` file when there is one, else the
-  first USB camera, else the still picture. A name no camera has keeps the
-  default and says so in the status line.
+  camera of the settings; until you pick one there, the first USB camera,
+  else the still picture. A name no camera has keeps the default and says
+  so in the status line.
 - `VERBOSE`: prints all messages of liblinphone, not only warnings and
   errors. They tell, among other things, which camera, codecs and picture
   sizes a call uses.
 - `TESTVIDEO`, `TESTVIDEOSIZE`, `TESTVIDEOFPS`: add a camera that plays a
   file of raw pictures; `TESTSOUND`, `TESTSOUNDRATE`: let the microphone
-  of the AHI card play a file of raw sound. See [Test files](#test-files).
+  of the AHI units play a file of raw sound. See [Test files](#test-files).
 - `MICUNIT`: the unit of `ahi.device` (0 to 3) the microphone is recorded
-  from; default 0. Its input (microphone, line) is the one set for that
-  unit in the AHI preferences.
+  from; by default the microphone of the settings, unit 0 unless you choose
+  another. Its input (microphone, line) is the one set for that unit in the
+  AHI preferences.
 - `STUN`: a STUN server, for example `stun.linphone.org`, which turns on
   ICE: calls then learn their public address and try several ways for the
-  media, which helps when one or both sides sit behind NAT. By default
-  calls use no ICE.
+  media, which helps when one or both sides sit behind NAT. By default the
+  setting, no ICE unless you set a server.
 
 The program needs the network stack running (AROSTCP on AROS) and the belr grammars in
 `share/belr/grammars/` next to it, as `aos-register` does (see
 [its README](../aos-register/README.md#running)). It prints what happens
 to its standard output.
 
-Sound goes to the default unit of `ahi.device`, which you choose in the AHI
-preferences, and the microphone is recorded from the unit `MICUNIT`, with
-echo cancellation, so a call through loudspeakers does not send the other
-side back its own voice. The ring tone and the tone you hear while the other side
+Each of the four units of `ahi.device` is a sound device of its own. Calls
+play through unit 0, the default unit of AHI, and record the microphone
+from it, until you choose other units in the settings; the AHI preferences
+set the audio mode, input and output of each unit. Echo cancellation keeps
+a call through loudspeakers from sending the other side back its own
+voice. The ring tone and the tone you hear while the other side
 rings are files that the SDK build does not install; copy them from the
 submodule next to the program:
 
@@ -84,7 +93,7 @@ from its icon (no network, for one), it says why in a requester.
 
 For tests without a microphone or a camera, two options feed calls from
 files instead, through the same devices: the camera appears among the
-others, and the AHI card records the file instead of `MICUNIT`. The files are raw,
+others, and the AHI units record the file instead of the microphone. The files are raw,
 without a header, so their format comes with the options.
 
 `TESTVIDEO=<file>` adds the camera `File: <file name>`. The file holds
@@ -94,7 +103,7 @@ blue, rows from the top. `TESTVIDEOSIZE` gives their size (default
 most 60). Calls send video from this camera unless `CAMERA` names another
 one.
 
-`TESTSOUND=<file>` makes the AHI card capture the file: signed 16-bit mono
+`TESTSOUND=<file>` makes every AHI unit capture the file: signed 16-bit mono
 samples in the byte order of the processor, `TESTSOUNDRATE` of them per
 second (default 16000). The program resamples them for the codec of the
 call, and it turns echo cancellation off, since a file holds no echo of
@@ -153,6 +162,7 @@ refusing the password). Holding the mouse over the lamp names the state.
 - **Chat** opens a chat window for the address. Messages that arrive open
   the window of their sender by themselves. Windows are matched by the user
   name of the address, so `alice` and `sip:alice@example.org` share one.
+- **Settings...** opens the [settings window](#settings).
 
 Zune shows 8-bit text in the code page of the system. Received messages are
 converted from UTF-8, and characters the code page lacks show as `?`; what
@@ -167,8 +177,8 @@ picture this side sends; both keep their proportions when you resize the
 window. Video uses VP8, so the other client has to support it; a client or
 SIP server without video leaves the call with sound only. The program
 announces a download bandwidth of 512 kbit/s, so the other side sends
-pictures of 640x480 or smaller, small enough to decode in time; `download_bw`
-in the `[net]` section of `linphonerc` sets another limit.
+pictures of 640x480 or smaller, small enough to decode in time; the
+settings set another limit.
 
 **Video** in the call window turns the video of a connected call on or off.
 The program asks the other side with a new offer (a re-INVITE), and the
@@ -177,9 +187,36 @@ picture, it pops back out. Without video, the call window shrinks to the
 sound levels and the buttons.
 
 Calls use G.711, G.722, Speex or Opus for sound, whichever both sides
-support. To encrypt the media with SRTP, add `media_encryption=srtp` to the `[sip]`
-section of `linphonerc` in the `DATA` directory while the program is not
-running; the other client then has to support SRTP as well.
+support. They offer SRTP encryption of the media without requiring it. The
+Linphone apps on linphone.org accounts take only encrypted calls and
+refuse others with "Not acceptable here"; a phone without SRTP answers the
+same way, and the call then goes out again without encryption.
+
+## Settings
+
+**Settings...** opens a window with four pages. It shows the devices and
+settings of the moment it opens; **Save** saves them in `linphonerc` and
+closes it after a successful save. **Cancel** closes it without submitting changes.
+
+- **Sound**: the AHI unit for the speaker, for the ring tone and for the
+  microphone, each named with the audio mode the AHI preferences give it;
+  the gain of the microphone and of the speaker, from -30 to 30 dB; echo
+  cancellation. **AHI preferences...** starts the AHI preferences program,
+  where the mode and input of each unit are set; reopen the window to see
+  changed modes. The microphone list contains units whose mode supports
+  recording. Use the same unit for playback and recording on one HDAudio card.
+- **Calls**: the media encryption, None or SRTP (the default), and whether
+  calls without encryption are refused. Requiring encryption needs SRTP.
+- **Video**: the camera, whether calls start with video, and the download
+  bandwidth announced to the other side (0 for no limit).
+- **Network**: the UDP port for SIP (0 for a random free one) and a STUN
+  server, which turns on ICE (empty for none).
+
+The sound device and encryption choices apply when starting a call. The
+gains also apply to a running call. A new camera takes effect when all
+current calls have ended. End the calls before changing the SIP port.
+If the requested port is occupied, the program keeps the previous port.
+Settings fixed by tool types or arguments for this start show greyed out.
 
 ## ARexx port
 
@@ -200,10 +237,24 @@ The port `AOSPHONE.1` takes these commands; they do what the buttons do:
 | `VIDEO [ON\|OFF]` | turns the video of that call on or off; without an argument, switches it |
 | `SEND <address> <text>` | sends a text message and shows it in its chat window |
 | `STATUS` | returns the state of the account calls go through, the SIP port and the calls, e.g. `registered\|port 5060\|call 1 connected sip:bob@example.org video` |
+| `SETTINGS` | returns the settings as `key=value` pairs, e.g. `playback=AHI: unit 0 [Unknown]\|...\|encryption=srtp\|...\|locked=port` |
+| `SET <key> <value>` | queues a change to one setting, see below |
+| `DEVICES` | returns the sound devices and cameras, e.g. `sound AHI: unit 1 [Unknown] play,record\|camera Mire: Mire (synthetic moving picture)` |
 | `QUIT` | ends the program |
 
-A command returns 0, or 10 when it could not be passed on. Its `RESULT` is
-the state for `STATUS` and `OK` or `ERROR` for the others.
+A command returns 0, or 10 when it could not be passed on or was refused;
+the status line then says why. For `SET`, 0 confirms that the change was
+queued. The status line reports errors applying or saving the change.
+Its `RESULT` is the text above for `STATUS`,
+`SETTINGS`, `DEVICES` and `ACCOUNTS`, and `OK` for the others.
+
+`SET` takes the keys `SETTINGS` returns: `playback`, `ringer` and `capture`
+take a sound device and `camera` a camera, by its id or a part of it that
+matches one device only (`SET capture unit 1`); `micgain` and `playgain`
+take dB from -30 to 30; `echo`, `mandatory` and `video` take `ON` or `OFF`;
+`encryption` takes `NONE` or `SRTP`; `downloadbw` takes kbit/s; `port`
+takes 0 to 65535; `stun` takes a server, or nothing to turn ICE off. Keys
+listed after `locked=` are fixed for this start.
 
 `PLAY` mixes the file into what the call sends; a new `PLAY` replaces the
 file still playing. The file may have any sample rate. After the call has
@@ -245,7 +296,7 @@ For MorphOS: `-C sdk/morphos-sdk.cmake`,
 `-DMORPHOS_TOOLCHAIN_DIR=<toolchain>`.
 
 The build gives `aos-phone`, `aos-phone.info`, `aos-phone-cmd`,
-`aos-linphone.info` and the tests `test_queue`, `test_video_display`,
+`aos-linphone.info` and the tests `test_queue`, `test_settings`, `test_video_display`,
 `test_capture`, `test_hw_sources` (AROS only), `test_dns` and `test_https`. `aos-phone.info` is the
 Workbench icon of the program; copy it next to the program.
 `aos-linphone.info` is the icon of the drawer that holds it: copy it next to
@@ -268,6 +319,8 @@ tests on AROS.
 | `src/core.c`, `src/core.h` | the linphone core in its own thread; the only code that calls liblinphone |
 | `src/queue.c`, `src/queue.h` | the fixed-size queues for commands and events between the two threads |
 | `src/gui.c`, `src/gui.h` | the Zune windows, the ARexx port and the handling of core events |
+| `src/settings.c`, `src/settings.h` | the settings window |
+| `src/settings_text.c`, `src/settings_text.h` | the settings as text for `SETTINGS`, `SET` and `DEVICES` |
 | `src/text.c`, `src/text.h` | conversion between UTF-8 and the system code page |
 | `src/video.c`, `src/video.h` | the Zune area that draws one picture of a call |
 | `src/lamp.c`, `src/lamp.h` | the Zune area that draws the account lamp |
@@ -275,10 +328,11 @@ tests on AROS.
 | `src/cmd.c` | `aos-phone-cmd` |
 | `icons/` | the image and descriptions of the Workbench icons |
 | `tests/test_queue.c` | tests of the queues, run on AROS and MorphOS |
+| `tests/test_settings.c` | tests of the settings as text, run on AROS and MorphOS |
 | `tests/test_dns.c` | tests of name resolution with `getaddrinfo()` and the resolver of belle-sip, run on AROS and MorphOS |
 | `tests/test_https.c` | tests of HTTPS through belle-sip's HTTP client (TCP, TLS, certificate check), run on AROS and MorphOS |
 | `../../devices/source.h` | the interface of the sources a camera or microphone takes its data from |
-| `../../devices/ahi/` | the AHI sound card for mediastreamer2, shared with other programs |
+| `../../devices/ahi/` | the AHI sound cards for mediastreamer2, one per unit, and the audio modes the AHI preferences give the units, shared with other programs |
 | `../../devices/video/` | the video display, the camera that shows a source and the Mire test camera |
 | `../../devices/files/` | sources that play raw picture and sound files |
 | `../../devices/tests/` | tests of the video display and of the capture devices, run on AROS and MorphOS (the hardware sources on AROS only) |
@@ -290,17 +344,30 @@ one queue and takes events from the other. After each event the core
 thread sends an Exec signal, which the interface handles as a Zune input
 handler, so events also arrive while a nested Zune loop runs.
 
-The core thread registers the AHI card with mediastreamer2 right after it
-creates the core. Each sound that plays, the call or the ring tone, gets
-its own filter with a writer thread, which opens `ahi.device` and keeps
-two linked 40 ms writes going. The filter only queues the samples, so the
-mediastreamer2 ticker does not wait for the device.
+The devices of the program, the AHI cards, the cameras and the video
+display, join the mediastreamer2 factory of the core in
+`aos_ms_factory_init()`. liblinphone calls it (patch 0014 of the SDK) when
+it creates the factory, before the core reads its sound and video settings,
+so the devices saved in `linphonerc` exist by then. Built against an SDK
+without that patch, the program adds them once the core exists, before it
+starts, and puts the saved choices back. Each sound that plays, the call or the ring
+tone, gets its own filter with a writer thread, which opens the unit of
+its card and keeps two linked 40 ms writes going. The filter only queues
+the samples, so the mediastreamer2 ticker does not wait for the device.
 
-Pictures take another way. The core thread registers the video display
-filter of the device layer and gives liblinphone, as the video window, a
-surface that the interface created. The filter runs in the mediastreamer2
-ticker: it scales each picture to the size of the area that shows it,
-converts it to ARGB and leaves it on the surface, then wakes the interface
-with a second Exec signal. The interface draws the newest picture with
-`WritePixelArray()`. A hidden area, in a closed call window for one, has
-size zero, and the filter drops its pictures before converting them.
+The settings live in `linphonerc`, which liblinphone writes. The core
+thread reads them for the interface after the start and after each change,
+and hands them over under a mutex; a change requested by the interface
+waits in the same place for the core thread. Values fixed by tool types
+are set before the core runs, when liblinphone does not save them, and the
+core thread puts back what `linphonerc` held for them before the core
+stops.
+
+The core thread registers the video display filter and gives liblinphone
+separate window IDs for the remote picture and the local preview. Both
+refer to views on the interface's video surface. The preview can show the
+camera while video is being sent in one direction. Each filter runs in the
+mediastreamer2 ticker. It scales a picture to fit its view, converts it to
+ARGB, and wakes the interface with an Exec signal. The interface draws the
+newest picture with `WritePixelArray()`. Filters drop pictures for hidden
+views before converting them.
