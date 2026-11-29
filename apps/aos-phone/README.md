@@ -204,7 +204,9 @@ closes it after a successful save. **Cancel** closes it without submitting chang
   cancellation. **AHI preferences...** starts the AHI preferences program,
   where the mode and input of each unit are set; reopen the window to see
   changed modes. The microphone list contains units whose mode supports
-  recording. Use the same unit for playback and recording on one HDAudio card.
+  recording. If the selected microphone is unavailable when a call starts,
+  the call can receive audio. Select a unit that can record for two-way sound.
+  Use the same unit for playback and recording on one HDAudio card.
 - **Calls**: the media encryption, None or SRTP (the default), and whether
   calls without encryption are refused. Requiring encryption needs SRTP.
 - **Video**: the camera, whether calls start with video, and the download

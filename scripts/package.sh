@@ -196,7 +196,7 @@ without -debug hold the same build stripped."
     cp "$sounds/rings/oldphone-mono.wav" "$d/share/sounds/linphone/rings/"
     cp "$sounds/ringback.wav" "$d/share/sounds/linphone/"
     cp "$prefix/share/images/nowebcamCIF.jpg" "$d/share/images/"
-    cp "$repo/README.md" "$repo/LICENCE.md" "$d/"
+    cp "$repo/README.md" "$repo/AROS.md" "$repo/MORPHOS.md" "$repo/LICENCE.md" "$d/"
     cp "$repo/apps/aos-phone/README.md" "$d/aos-phone.md"
     [ -z "$register" ] || cp "$repo/apps/aos-register/README.md" "$d/aos-register.md"
     cat > "$d/SOURCE.txt" <<EOF

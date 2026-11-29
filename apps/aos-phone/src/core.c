@@ -347,12 +347,19 @@ static void join_path(char *dst, size_t size, const char *dir, const char *name)
     copy_text(dst + n, size - n, name);
 }
 
-/* Parameters to start or answer a call with: they name a new recording
-   file when the configuration gives a directory for recordings. */
-static LinphoneCallParams *create_params(LinphoneCall *call) {
+/* Parameters to start or answer a call, including any limit on audio
+   direction and the path of a new recording. */
+static LinphoneCallParams *create_params(LinphoneCall *call, LinphoneMediaDirection audio_direction) {
     CORE_THREAD_ONLY();
     LinphoneCallParams *params = linphone_core_create_call_params(g.core, call);
-    if (params != NULL && g.record_dir[0] != '\0') {
+    if (params == NULL) {
+        return NULL;
+    }
+    if (audio_direction == LinphoneMediaDirectionRecvOnly) {
+        LinphoneMediaDirection current = linphone_call_params_get_audio_direction(params);
+        linphone_call_params_set_audio_direction(params, current & LinphoneMediaDirectionRecvOnly);
+    }
+    if (g.record_dir[0] != '\0') {
         time_t now = time(NULL);
         struct tm local;
         char stamp[16], name[48], path[PATH_MAX_LEN + 48];
@@ -711,11 +718,12 @@ static void do_set_default(const struct command *cmd) {
 
 /* ---- call requests ---- */
 
-static int call_sound_devices_ready(void);
+static LinphoneMediaDirection call_audio_direction(void);
 
 static void do_call(const struct command *cmd) {
     CORE_THREAD_ONLY();
-    if (!call_sound_devices_ready()) {
+    LinphoneMediaDirection audio_direction = call_audio_direction();
+    if (audio_direction == LinphoneMediaDirectionInvalid) {
         return;
     }
     LinphoneAddress *address = linphone_core_interpret_url_2(g.core, cmd->address, FALSE);
@@ -723,7 +731,7 @@ static void do_call(const struct command *cmd) {
         push_error("invalid address to call");
         return;
     }
-    LinphoneCallParams *params = create_params(NULL);
+    LinphoneCallParams *params = create_params(NULL, audio_direction);
     if (params == NULL || linphone_core_invite_address_with_params(g.core, address, params) == NULL) {
         push_error("the call could not be started");
     }
@@ -749,10 +757,11 @@ static void do_answer(int id) {
         push_error("no incoming call to answer");
         return;
     }
-    if (!call_sound_devices_ready()) {
+    LinphoneMediaDirection audio_direction = call_audio_direction();
+    if (audio_direction == LinphoneMediaDirectionInvalid) {
         return;
     }
-    LinphoneCallParams *params = create_params(slot->call);
+    LinphoneCallParams *params = create_params(slot->call, audio_direction);
     if (params == NULL || linphone_call_accept_with_params(slot->call, params) != 0) {
         push_error("the call could not be answered");
     }
@@ -1421,21 +1430,25 @@ static int sound_devices_conflict(const char *playback, const char *capture) {
 
 static const char hda_conflict[] = "use the same AHI unit for playback and the microphone of this HDAudio card";
 
-static int call_sound_devices_ready(void) {
+static LinphoneMediaDirection call_audio_direction(void) {
     CORE_THREAD_ONLY();
     /* Preferences can change after the user saves a pair of devices. */
     read_devices(&g.work_devices);
     const char *playback = linphone_core_get_playback_device(g.core);
     const char *capture = linphone_core_get_capture_device(g.core);
+    const struct aos_core_sound_device *microphone = find_sound_device(capture);
+    if (microphone == NULL || !microphone->records) {
+        /* Without capture samples, Speex's echo canceller drops the remote
+           audio. Receive-only audio keeps both capture and echo cancellation
+           out of the stream while the selected input is unavailable. */
+        push_error("no working microphone selected, receiving audio only");
+        return LinphoneMediaDirectionRecvOnly;
+    }
     if (sound_devices_conflict(playback, capture)) {
         push_error(hda_conflict);
-        return 0;
+        return LinphoneMediaDirectionInvalid;
     }
-    const struct aos_core_sound_device *microphone = find_sound_device(capture);
-    if (microphone != NULL && microphone->ahi_microphone && !microphone->records) {
-        push_error("the selected AHI unit cannot record");
-    }
-    return 1;
+    return LinphoneMediaDirectionSendRecv;
 }
 
 static int camera_ok(const char *id) {
