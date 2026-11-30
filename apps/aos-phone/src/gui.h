@@ -9,7 +9,7 @@
 #define AOS_PHONE_GUI_H
 
 /* Creates the application and opens the main window. Returns 0, or -1. */
-int aos_gui_create(void);
+int aos_gui_create(const char *data_dir);
 
 /* Runs the interface until the user quits or the task gets Ctrl-C. */
 void aos_gui_run(void);

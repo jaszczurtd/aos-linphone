@@ -33,8 +33,8 @@ users the source too. The licence text below is what counts.
 ## Third-party components
 
 The linphone stack comes from the `third_party/linphone-sdk` submodule.
-The other libraries are submodules of linphone-sdk (`external/`), built by
-`deps/`. Each one keeps its own licence file in its source tree.
+The libraries built by `deps/` come from the SDK's `external/` submodules.
+Each one keeps its own licence file in its source tree.
 
 | Component | Licence |
 |---|---|
@@ -49,9 +49,41 @@ The other libraries are submodules of linphone-sdk (`external/`), built by
 | libvpx | BSD-3-Clause, with an additional patent grant |
 | libyuv | BSD-3-Clause, with an additional patent grant |
 | libjpeg-turbo | IJG, BSD-3-Clause and zlib licences |
+| LibNSGIF 1.0.0 (downloaded when configuring `aos-phone`) | MIT |
+| Twemoji 14.0.2 graphics (`apps/aos-phone/emoji/`) | CC BY 4.0 |
 | SDI headers (`apps/aos-phone/sdi/`) | public domain |
 | `uvc.class` for MorphOS (`drivers/uvc/`), a port of the AROS class | AROS Public License 1.1 (`drivers/uvc/LICENSE`) |
 | `pcixhci.device` for MorphOS (`drivers/xhci/`), a port of the AROS driver | AROS Public License 1.1 (`drivers/xhci/LICENSE`) |
+
+The emoji artwork comes from [Twemoji 14.0.2](https://github.com/twitter/twemoji/tree/v14.0.2),
+copyright Twitter, Inc. and other contributors, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+aos-phone resizes the selected PNGs to 24 and 32 pixels.
+
+### LibNSGIF licence
+
+```
+Copyright (C) 2004 Richard Wilson
+Copyright (C) 2008 Sean Fox
+Copyright (C) 2013-2021 Michael Drake
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+  * The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
 
 The files in `patches/` change source files of linphone-sdk. Each change
 falls under the licence of the file it changes.

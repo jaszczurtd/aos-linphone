@@ -19,6 +19,8 @@
 #ifndef AOS_PHONE_CORE_H
 #define AOS_PHONE_CORE_H
 
+#include <stddef.h>
+
 struct aos_video_source;
 struct aos_audio_source;
 
@@ -30,6 +32,7 @@ struct aos_audio_source;
 #define AOS_CORE_MIN_GAIN_DB       (-30)
 #define AOS_CORE_MAX_GAIN_DB       30
 #define AOS_CORE_MAX_DOWNLOAD_KBIT 1000000
+#define AOS_GIF_MAX_BYTES          (4 * 1024 * 1024)
 
 enum aos_reg_state {
     AOS_REG_NONE,
@@ -85,6 +88,10 @@ enum aos_event_type {
     AOS_EVENT_LEVELS,
     /* A text message arrived. peer: sender, text: the message. */
     AOS_EVENT_MESSAGE,
+    /* id: attachment handle; peer: sender; text: file name. */
+    AOS_EVENT_GIF,
+    /* Same fields as AOS_EVENT_GIF. Ownership of gif_data goes to the UI. */
+    AOS_EVENT_GIF_READY,
     /* Delivery state of a sent message. id: as returned by
        aos_core_send_message(), state, peer. */
     AOS_EVENT_MESSAGE_STATE,
@@ -190,6 +197,8 @@ struct aos_core_event {
     float record_db;
     char peer[AOS_CORE_ADDR_MAX];
     char text[AOS_CORE_TEXT_MAX];
+    unsigned char *gif_data;
+    size_t gif_size;
 };
 
 struct aos_video_surface;
@@ -301,6 +310,9 @@ int aos_core_set_video(int call_id, int on);
 /* Sends a text message. Returns its id (1 or more) for the
    AOS_EVENT_MESSAGE_STATE events, or -1. */
 int aos_core_send_message(const char *peer, const char *text);
+
+/* Requests the contents of an attachment announced by AOS_EVENT_GIF. */
+int aos_core_open_gif(int id);
 
 /* Copies the settings as of the last AOS_EVENT_SETTINGS. Returns 0, or -1
    before the first one (out is then zeroed). */

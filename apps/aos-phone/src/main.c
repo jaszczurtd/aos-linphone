@@ -342,9 +342,9 @@ int main(int argc, char **argv) {
         return fail("no network: bsdsocket.library is not available");
     }
     if (aos_text_init() != 0) {
-        fprintf(stderr, "aos-phone: no converter for the system code page; text beyond ASCII shows as '?'\n");
+        fprintf(stderr, "aos-phone: no converter for the system code page; using ASCII and Unicode spellings in chat\n");
     }
-    if (aos_gui_create() != 0) {
+    if (aos_gui_create(settings.data_dir) != 0) {
         aos_text_cleanup();
         return fail("cannot create the interface");
     }

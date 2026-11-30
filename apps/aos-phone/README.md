@@ -60,6 +60,9 @@ The program needs the network stack running (AROSTCP on AROS) and the belr gramm
 `share/belr/grammars/` next to it, as `aos-register` does (see
 [its README](../aos-register/README.md#running)). It prints what happens
 to its standard output.
+Copy `share/linphone/rootca.pem` from the SDK prefix next to the program
+under the same path so it can verify HTTPS attachment servers. Release
+archives include this certificate bundle.
 
 Each of the four units of `ahi.device` is a sound device of its own. Calls
 play through unit 0, the default unit of AHI, and record the microphone
@@ -162,14 +165,34 @@ refusing the password). Holding the mouse over the lamp names the state.
 - **Chat** opens a chat window for the address. Messages that arrive open
   the window of their sender by themselves. Windows are matched by the user
   name of the address, so `alice` and `sip:alice@example.org` share one.
+- **Contacts...** opens the local address book. Enter an address and an
+  optional name, then click **Save**. Select a saved contact to edit it or
+  click **New** to add another. **Use address** and double-click copy the
+  selected contact to **Address**, ready for **Call** or **Chat**. The phone
+  saves the address book as `contacts.tsv` in its data directory.
 - **Settings...** opens the [settings window](#settings).
 
-Zune shows 8-bit text in the code page of the system. Received messages are
-converted from UTF-8, and characters the code page lacks show as `?`; what
-you type is sent as UTF-8. Letters beyond Latin-1, Polish ones for example,
-also need a system code page that has them (set by the Locale preferences)
-and an outline font with their glyphs in the Zune preferences: the bitmap
-fonts AROS installs cover Latin-1 only.
+Use the smiley button in the chat window and choose an icon to insert an
+emoji at the cursor. The draft shows names such as `:smile:` and `:heart:`,
+which you can also type directly. The phone sends shortcuts such as `:)`,
+`:*`, `:P`, `xD` and `<3` as UTF-8 emoji. It also recognises Gadu-Gadu
+spellings such as `<cmok>`, `<rotfl>`, `<przytul>`, `<brawo>` and `<piwo>`.
+The transcript uses the same colour icons for recognised shortcuts and
+their Unicode equivalents.
+
+Select a **GIF** line in a chat and click **Play GIF** to open the animation.
+For a Linphone file transfer the phone downloads the attachment at that point. It keeps
+the eight most recent GIF attachments available while the app runs. Each
+GIF can be up to 4 MiB and 1024 pixels wide or high.
+
+Zune and MUI use the system's 8-bit code page. A character outside that code
+page with no icon in the picker appears in the transcript as a Unicode code
+point such as `[U+1F680]`. Type that spelling to send the character. For a
+sequence, put its code points next to each other. To send one of these
+spellings as plain text, put a backslash in front of it. For text in the
+system code page, choose the code page in Locale preferences and a font
+that covers it in Zune or MUI preferences. The bitmap fonts AROS installs
+cover Latin-1 only.
 
 Every call offers video and accepts it when the other side offers it. The
 call window then shows the picture of the other side and, next to it, the
@@ -297,8 +320,14 @@ For MorphOS: `-C sdk/morphos-sdk.cmake`,
 `-DCMAKE_TOOLCHAIN_FILE=<repo>/cmake/morphos-ppc.cmake` and
 `-DMORPHOS_TOOLCHAIN_DIR=<toolchain>`.
 
+`-DAOS_MESSAGE_EXPIRES_SECONDS=<seconds>` sets how long `sip.linphone.org`
+can keep the account's SIP contact for messages when the phone closes.
+The default is 86400 seconds (24 hours). Use `0` to skip adding the default.
+The phone applies it to new and saved accounts with that registrar and keeps
+any `message-expires` value already set in the account's `contact_parameters`.
+
 The build gives `aos-phone`, `aos-phone.info`, `aos-phone-cmd`,
-`aos-linphone.info` and the tests `test_queue`, `test_settings`, `test_video_display`,
+`aos-linphone.info` and the tests `test_queue`, `test_settings`, `test_chat_text`, `test_video_display`,
 `test_capture`, `test_hw_sources` (AROS only), `test_dns` and `test_https`. `aos-phone.info` is the
 Workbench icon of the program; copy it next to the program.
 `aos-linphone.info` is the icon of the drawer that holds it: copy it next to
@@ -322,15 +351,19 @@ tests on AROS.
 | `src/queue.c`, `src/queue.h` | the fixed-size queues for commands and events between the two threads |
 | `src/gui.c`, `src/gui.h` | the Zune windows, the ARexx port and the handling of core events |
 | `src/settings.c`, `src/settings.h` | the settings window |
+| `src/contacts.c`, `src/contacts.h` | the local address book and its file |
+| `src/gif_player.c`, `src/gif_player.h` | the GIF animation window |
 | `src/settings_text.c`, `src/settings_text.h` | the settings as text for `SETTINGS`, `SET` and `DEVICES` |
-| `src/text.c`, `src/text.h` | conversion between UTF-8 and the system code page |
+| `src/text.c`, `src/text.h` | conversion between UTF-8 and the system code page, including emoji spellings in chat |
 | `src/video.c`, `src/video.h` | the Zune area that draws one picture of a call |
 | `src/lamp.c`, `src/lamp.h` | the Zune area that draws the account lamp |
 | `src/main.c` | arguments, tool types, test files and start-up |
 | `src/cmd.c` | `aos-phone-cmd` |
 | `icons/` | the image and descriptions of the Workbench icons |
+| `emoji/` | the colour PNGs for the chat and picker, copied to `share/emoji/` by the build |
 | `tests/test_queue.c` | tests of the queues, run on AROS and MorphOS |
 | `tests/test_settings.c` | tests of the settings as text, run on AROS and MorphOS |
+| `tests/test_chat_text.c` | tests of the chat text and emoji conversions |
 | `tests/test_dns.c` | tests of name resolution with `getaddrinfo()` and the resolver of belle-sip, run on AROS and MorphOS |
 | `tests/test_https.c` | tests of HTTPS through belle-sip's HTTP client (TCP, TLS, certificate check), run on AROS and MorphOS |
 | `../../devices/source.h` | the interface of the sources a camera or microphone takes its data from |

@@ -29,6 +29,12 @@ foreach(pkg BCToolbox Belr BelleSIP Ortp Mediastreamer2 LibLinphone)
 endforeach()
 
 set(AOS_PHONE_WARNINGS -Wall -Wextra -Werror)
+set(AOS_MESSAGE_EXPIRES_SECONDS "86400" CACHE STRING
+    "Default Flexisip message contact lifetime in seconds for sip.linphone.org (0 leaves it unset)")
+if(NOT AOS_MESSAGE_EXPIRES_SECONDS MATCHES "^(0|[1-9][0-9]*)$" OR
+   AOS_MESSAGE_EXPIRES_SECONDS GREATER 2147483647)
+    message(FATAL_ERROR "AOS_MESSAGE_EXPIRES_SECONDS must be an integer from 0 to 2147483647")
+endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/version.cmake)
 set(AOS_VERSION_DEFINES AOS_VERSION="${AOS_VERSION}" AOS_VERSION_DATE="${AOS_VERSION_DATE}")
@@ -40,9 +46,22 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../devices ${CMAKE_CURRENT_BINAR
 # The core thread: the only code that calls liblinphone.
 add_library(aos_phone_core STATIC src/core.c src/queue.c)
 target_compile_options(aos_phone_core PRIVATE ${AOS_PHONE_WARNINGS})
+target_compile_definitions(aos_phone_core PRIVATE AOS_MESSAGE_EXPIRES_SECONDS="${AOS_MESSAGE_EXPIRES_SECONDS}")
 target_link_libraries(aos_phone_core PRIVATE liblinphone aos_devices)
 
-add_executable(aos-phone src/main.c src/gui.c src/lamp.c src/settings.c src/settings_text.c src/text.c src/video.c)
+include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+FetchContent_Declare(aos_nsgif
+    URL https://codeload.github.com/netsurf-browser/libnsgif/tar.gz/refs/tags/release/1.0.0
+    URL_HASH SHA256=269a0860e24be3de29eff1b91dd0c93adbc86b0225816d48da9b51d585d1b359)
+FetchContent_MakeAvailable(aos_nsgif)
+add_library(aos_nsgif STATIC ${aos_nsgif_SOURCE_DIR}/src/gif.c ${aos_nsgif_SOURCE_DIR}/src/lzw.c)
+target_include_directories(aos_nsgif PUBLIC ${aos_nsgif_SOURCE_DIR}/include)
+
+add_executable(aos-phone src/main.c src/gui.c src/contacts.c src/gif_player.c src/lamp.c src/settings.c
+                         src/settings_text.c src/text.c src/video.c)
 target_compile_options(aos-phone PRIVATE ${AOS_PHONE_WARNINGS})
 target_compile_definitions(aos-phone PRIVATE ${AOS_VERSION_DEFINES})
 # The stub libraries of the system calls: AROS links them, while on
@@ -51,11 +70,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "AROS")
     set(AOS_GUI_SYSTEM_LIBS mui icon cybergraphics)
     set(AOS_REXX_SYSTEM_LIBS rexxsyslib)
 endif()
-target_link_libraries(aos-phone PRIVATE aos_phone_core aos_devices ${AOS_GUI_SYSTEM_LIBS})
+target_link_libraries(aos-phone PRIVATE aos_phone_core aos_devices aos_nsgif ${AOS_GUI_SYSTEM_LIBS})
 # SDI headers (sdi/SDI/): hook and dispatcher macros for AROS and MorphOS.
 target_include_directories(aos-phone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sdi)
 # liblinphone is C++: link with g++ so that libstdc++ comes along.
 set_target_properties(aos-phone PROPERTIES LINKER_LANGUAGE CXX)
+target_link_options(aos-phone PRIVATE "LINKER:--wrap=belle_sip_stack_create_http_provider_with_transports")
+
+# Keep the graphics next to a program launched directly from the build.
+add_custom_target(aos-phone-emoji
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/emoji" "${CMAKE_CURRENT_BINARY_DIR}/share/emoji"
+    VERBATIM)
+add_dependencies(aos-phone aos-phone-emoji)
 
 # The Workbench icons, made by the AROS host tool ilbmtoicon (built with AROS,
 # in bin/<host>/tools of the AROS build directory). Without it the program
@@ -102,6 +128,10 @@ if(BUILD_TESTING)
     add_executable(test_settings tests/test_settings.c src/settings_text.c)
     target_include_directories(test_settings PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
     target_compile_options(test_settings PRIVATE ${AOS_PHONE_WARNINGS})
+    add_executable(test_chat_text tests/test_chat_text.c src/text.c)
+    target_include_directories(test_chat_text PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+    target_compile_options(test_chat_text PRIVATE ${AOS_PHONE_WARNINGS})
+    target_link_libraries(test_chat_text PRIVATE Iconv::Iconv)
     # The video display of the device layer, with the filter from a
     # mediastreamer2 factory.
     add_executable(test_video_display ../../devices/tests/test_video_display.c)
@@ -145,6 +175,7 @@ if(BUILD_TESTING)
     if(AOS_TEST_RUNNER)
         add_test(NAME test_queue COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_queue>)
         add_test(NAME test_settings COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_settings>)
+        add_test(NAME test_chat_text COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_chat_text>)
         add_test(NAME test_video_display COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_video_display>)
         add_test(NAME test_capture COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_capture>)
         if(TARGET test_hw_sources)

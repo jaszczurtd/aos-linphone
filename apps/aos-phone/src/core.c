@@ -15,7 +15,10 @@
 
 #include "aos/net.h"
 
+#include <bctoolbox/port.h>
 #include <bctoolbox/vconnect.h>
+#include <belle-sip/sipstack.h>
+#include <linphone/api/c-buffer.h>
 #include <linphone/core.h>
 #include <linphone/factory.h>
 
@@ -41,12 +44,29 @@
 #define EVENT_CAPACITY        64
 #define COMMAND_CAPACITY      16
 #define MAX_MESSAGES          16 /* sent messages waiting for their final state */
+#define MAX_GIFS              8  /* recent GIF offers and their compressed data */
+#define GIF_DOWNLOAD_MS       30000
 #define PASSWORD_MAX          128
 #define PATH_MAX_LEN          256
 #define MAX_LEAVING           4   /* removed accounts still unregistering */
 #define DEFAULT_DOWNLOAD_KBIT 512 /* the other side then sends VP8 at VGA size or less */
+#define MESSAGE_EXPIRES_PARAM "message-expires"
 /* [app] aos_settings_version in linphonerc: 1 since the settings window. */
 #define SETTINGS_VERSION 1
+
+/* The SDK can construct its HTTP provider before it applies the SIP
+   transport settings. Both supported socket stacks need native IPv4. */
+belle_http_provider_t *__real_belle_sip_stack_create_http_provider_with_transports(belle_sip_stack_t *stack,
+                                                                                   const char *bind_ip,
+                                                                                   uint8_t transports);
+
+belle_http_provider_t *__wrap_belle_sip_stack_create_http_provider_with_transports(belle_sip_stack_t *stack,
+                                                                                   const char *bind_ip,
+                                                                                   uint8_t transports) {
+    return __real_belle_sip_stack_create_http_provider_with_transports(stack,
+                                                                       strchr(bind_ip, ':') != NULL ? "0.0.0.0" : bind_ip,
+                                                                       transports);
+}
 
 enum command_type {
     CORE_CMD_REGISTER,
@@ -60,6 +80,7 @@ enum command_type {
     CORE_CMD_SNAPSHOT,
     CORE_CMD_VIDEO,
     CORE_CMD_MESSAGE,
+    CORE_CMD_OPEN_GIF,
     CORE_CMD_SETTINGS,
     CORE_CMD_STOP
 };
@@ -97,6 +118,16 @@ struct message_slot {
     char peer[AOS_CORE_ADDR_MAX];
 };
 
+struct gif_slot {
+    int id;
+    char peer[AOS_CORE_ADDR_MAX];
+    char name[AOS_CORE_NAME_MAX];
+    LinphoneChatMessage *message;
+    LinphoneContent *content;
+    unsigned char *data;
+    size_t size;
+};
+
 static struct {
     /* Shared by both threads. */
     struct aos_queue commands;
@@ -130,6 +161,16 @@ static struct {
     LinphoneCore *core;
     struct call_slot calls[AOS_CORE_MAX_CALLS];
     struct message_slot messages[MAX_MESSAGES];
+    struct gif_slot gifs[MAX_GIFS];
+    int next_gif_id;
+    unsigned next_gif_slot;
+    struct {
+        struct gif_slot *slot;
+        LinphoneChatMessageCbs *callbacks;
+        size_t capacity;
+        struct timespec started;
+        int result; /* 0 pending, 1 done, -1 failed */
+    } gif_download;
     /* Removed accounts whose password stays until their unregistration has
        ended, since unregistering needs it; user@domain, "" when free. */
     char leaving[MAX_LEAVING][AOS_CORE_ADDR_MAX];
@@ -239,13 +280,15 @@ static int publish_lost_events(void) {
     return 1;
 }
 
-static void push_event(const struct aos_core_event *event) {
+static int push_event(const struct aos_core_event *event) {
     CORE_THREAD_ONLY();
     publish_lost_events();
-    if (g.lost > 0 || try_push(event, 1) != 0) {
+    int queued = g.lost == 0 && try_push(event, 1) == 0;
+    if (!queued) {
         ++g.lost;
     }
     g.config.notify(g.config.context);
+    return queued;
 }
 
 static void push_error(const char *what) {
@@ -594,6 +637,69 @@ static void set_password(const char *username, const char *domain, const char *p
     linphone_auth_info_unref(auth);
 }
 
+static int use_message_expiry(const LinphoneAddress *server) {
+    CORE_THREAD_ONLY();
+    const char *host = server != NULL ? linphone_address_get_domain(server) : NULL;
+    return strcmp(AOS_MESSAGE_EXPIRES_SECONDS, "0") != 0 && host != NULL && strcasecmp(host, "sip.linphone.org") == 0;
+}
+
+static int has_message_expiry(const char *params) {
+    const size_t key_len = sizeof(MESSAGE_EXPIRES_PARAM) - 1;
+    while (*params != '\0') {
+        params += strspn(params, "; \t");
+        if (strcspn(params, "=; \t") == key_len && strncasecmp(params, MESSAGE_EXPIRES_PARAM, key_len) == 0) {
+            return 1;
+        }
+        params += strcspn(params, ";");
+    }
+    return 0;
+}
+
+/* Keep message-expires first for Flexisip versions that only read the first
+   Contact parameter. The dictionary API does not preserve parameter order. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+static int default_message_expiry(LinphoneAccountParams *params, const LinphoneAddress *server) {
+    CORE_THREAD_ONLY();
+    if (!use_message_expiry(server)) {
+        return 0;
+    }
+    const char *contact = linphone_account_params_get_contact_parameters(params);
+    if (contact != NULL && has_message_expiry(contact)) {
+        return 0;
+    }
+    if (contact == NULL || *contact == '\0') {
+        linphone_account_params_add_contact_parameter(params, MESSAGE_EXPIRES_PARAM, AOS_MESSAGE_EXPIRES_SECONDS);
+        return 1;
+    }
+    char *value = bctbx_strdup_printf(MESSAGE_EXPIRES_PARAM "=" AOS_MESSAGE_EXPIRES_SECONDS ";%s", contact);
+    if (value == NULL) {
+        return 0;
+    }
+    linphone_account_params_set_contact_parameters(params, value);
+    bctbx_free(value);
+    return 1;
+}
+#pragma GCC diagnostic pop
+
+/* Update saved accounts before the core sends their first REGISTER. */
+static void setup_message_expiry(void) {
+    CORE_THREAD_ONLY();
+    for (const bctbx_list_t *it = linphone_core_get_account_list(g.core); it != NULL; it = bctbx_list_next(it)) {
+        LinphoneAccount *account = bctbx_list_get_data(it);
+        const LinphoneAccountParams *old = linphone_account_get_params(account);
+        const LinphoneAddress *server = linphone_account_params_get_server_address(old);
+        if (!use_message_expiry(server)) {
+            continue;
+        }
+        LinphoneAccountParams *params = linphone_account_params_clone(old);
+        if (default_message_expiry(params, server)) {
+            linphone_account_set_params(account, params);
+        }
+        linphone_account_params_unref(params);
+    }
+}
+
 static void do_register(const struct command *cmd) {
     CORE_THREAD_ONLY();
     LinphoneAddress *identity = linphone_factory_create_address(g.factory, cmd->address);
@@ -637,6 +743,7 @@ static void do_register(const struct command *cmd) {
             LinphoneAccountParams *params = linphone_account_params_clone(old);
             linphone_account_params_set_server_address(params, server);
             linphone_account_params_enable_register(params, TRUE);
+            default_message_expiry(params, server);
             linphone_account_set_params(account, params);
             linphone_account_params_unref(params);
             if (refresh) {
@@ -647,6 +754,7 @@ static void do_register(const struct command *cmd) {
             linphone_account_params_set_identity_address(params, identity);
             linphone_account_params_set_server_address(params, server);
             linphone_account_params_enable_register(params, TRUE);
+            default_message_expiry(params, server);
             account = linphone_core_create_account(g.core, params);
             linphone_account_params_unref(params);
             linphone_core_add_account(g.core, account);
@@ -916,19 +1024,221 @@ static void on_message_state(LinphoneChatMessage *message, LinphoneChatMessageSt
     }
 }
 
+static int is_gif_data(const unsigned char *data, size_t size) {
+    return data != NULL && size >= 13 && (memcmp(data, "GIF87a", 6) == 0 || memcmp(data, "GIF89a", 6) == 0);
+}
+
+static void clear_gif(struct gif_slot *slot) {
+    if (slot->content != NULL) {
+        linphone_content_unref(slot->content);
+    }
+    if (slot->message != NULL) {
+        linphone_chat_message_unref(slot->message);
+    }
+    free(slot->data);
+    memset(slot, 0, sizeof(*slot));
+}
+
+static void gif_event(const struct gif_slot *slot, enum aos_event_type type) {
+    struct aos_core_event event;
+    event_init(&event, type);
+    event.id = slot->id;
+    copy_text(event.peer, sizeof(event.peer), slot->peer);
+    copy_text(event.text, sizeof(event.text), slot->name);
+    if (type == AOS_EVENT_GIF_READY) {
+        event.gif_data = malloc(slot->size);
+        if (event.gif_data == NULL) {
+            push_error("Cannot allocate memory to play the GIF.");
+            return;
+        }
+        memcpy(event.gif_data, slot->data, slot->size);
+        event.gif_size = slot->size;
+    }
+    if (!push_event(&event)) {
+        free(event.gif_data);
+    }
+}
+
+static void announce_gifs(LinphoneChatMessage *message) {
+    for (const bctbx_list_t *it = linphone_chat_message_get_contents(message); it != NULL; it = bctbx_list_next(it)) {
+        LinphoneContent *content = bctbx_list_get_data(it);
+        const char *type = linphone_content_get_type(content);
+        const char *subtype = linphone_content_get_subtype(content);
+        const char *name = linphone_content_get_name(content);
+        const char *extension = name != NULL ? strrchr(name, '.') : NULL;
+        int transfer = linphone_content_is_file_transfer(content);
+        /* FileTransferContent reports the wrapper's MIME type. Its decoded
+           file name is available through the C API before downloading. */
+        if (transfer ? extension == NULL || strcasecmp(extension, ".gif") != 0
+                     : type == NULL || subtype == NULL || strcasecmp(type, "image") != 0 || strcasecmp(subtype, "gif") != 0) {
+            continue;
+        }
+        if (!transfer && !is_gif_data(linphone_content_get_buffer(content), linphone_content_get_size(content))) {
+            continue;
+        }
+        struct gif_slot *slot;
+        do {
+            slot = &g.gifs[g.next_gif_slot++ % MAX_GIFS];
+        } while (slot == g.gif_download.slot);
+        clear_gif(slot);
+        g.next_gif_id = g.next_gif_id == INT_MAX ? 1 : g.next_gif_id + 1;
+        slot->id = g.next_gif_id;
+        slot->message = linphone_chat_message_ref(message);
+        slot->content = linphone_content_ref(content);
+        copy_address(slot->peer, sizeof(slot->peer), linphone_chat_message_get_from_address(message));
+        copy_utf8(slot->name, sizeof(slot->name), name != NULL && *name != '\0' ? name : "animation.gif");
+        gif_event(slot, AOS_EVENT_GIF);
+    }
+}
+
+static void on_gif_bytes(LinphoneChatMessage *message, LinphoneContent *content, const LinphoneBuffer *buffer) {
+    (void)content;
+    struct gif_slot *slot = g.gif_download.slot;
+    size_t size = linphone_buffer_get_size(buffer);
+    if (slot == NULL || slot->message != message || g.gif_download.result != 0 || size == 0) {
+        return;
+    }
+    if (size > AOS_GIF_MAX_BYTES - slot->size) {
+        g.gif_download.result = -1;
+        return;
+    }
+    size_t need = slot->size + size;
+    if (need > g.gif_download.capacity) {
+        size_t capacity = g.gif_download.capacity > 0 ? 2 * g.gif_download.capacity : 8192;
+        if (capacity < need) {
+            capacity = need;
+        }
+        if (capacity > AOS_GIF_MAX_BYTES) {
+            capacity = AOS_GIF_MAX_BYTES;
+        }
+        unsigned char *data = realloc(slot->data, capacity);
+        if (data == NULL) {
+            g.gif_download.result = -1;
+            return;
+        }
+        slot->data = data;
+        g.gif_download.capacity = capacity;
+    }
+    memcpy(slot->data + slot->size, linphone_buffer_get_content(buffer), size);
+    slot->size = need;
+}
+
+static void on_gif_state(LinphoneChatMessage *message, LinphoneChatMessageState state) {
+    if (g.gif_download.slot == NULL || g.gif_download.slot->message != message || g.gif_download.result != 0) {
+        return;
+    }
+    if (state == LinphoneChatMessageStateFileTransferDone) {
+        g.gif_download.result = 1;
+    } else if (state == LinphoneChatMessageStateFileTransferError || state == LinphoneChatMessageStateNotDelivered) {
+        g.gif_download.result = -1;
+    }
+}
+
+/* Run after iterate, so removing callbacks or cancelling cannot re-enter
+   the SDK's transfer callback while it is processing a chunk. */
+static void finish_gif(int stopping) {
+    struct gif_slot *slot = g.gif_download.slot;
+    int result = g.gif_download.result;
+    if (slot == NULL || (result == 0 && !stopping && elapsed_ms(&g.gif_download.started) < GIF_DOWNLOAD_MS)) {
+        return;
+    }
+    LinphoneChatMessageCbs *callbacks = g.gif_download.callbacks;
+    memset(&g.gif_download, 0, sizeof(g.gif_download));
+    linphone_chat_message_remove_callbacks(slot->message, callbacks);
+    linphone_chat_message_cbs_unref(callbacks);
+    if (result != 1 || stopping) {
+        linphone_chat_message_cancel_file_transfer(slot->message);
+    }
+    if (result != 1 || !is_gif_data(slot->data, slot->size)) {
+        free(slot->data);
+        slot->data = NULL;
+        slot->size = 0;
+        if (!stopping) {
+            push_error("The GIF could not be downloaded or is not a GIF file.");
+        }
+    } else if (!stopping) {
+        gif_event(slot, AOS_EVENT_GIF_READY);
+    }
+}
+
+static void do_open_gif(int id) {
+    struct gif_slot *slot = NULL;
+    for (int i = 0; i < MAX_GIFS; ++i) {
+        if (g.gifs[i].id == id) {
+            slot = &g.gifs[i];
+            break;
+        }
+    }
+    if (slot == NULL || id == 0) {
+        push_error("This GIF is no longer in the recent attachments.");
+        return;
+    }
+    if (slot->data != NULL && slot != g.gif_download.slot) {
+        gif_event(slot, AOS_EVENT_GIF_READY);
+        return;
+    }
+    if (!linphone_content_is_file_transfer(slot->content)) {
+        slot->size = linphone_content_get_size(slot->content);
+        const unsigned char *data = linphone_content_get_buffer(slot->content);
+        if (slot->size > AOS_GIF_MAX_BYTES || !is_gif_data(data, slot->size)) {
+            push_error("The attachment is not a GIF file or exceeds 4 MiB.");
+            return;
+        }
+        slot->data = malloc(slot->size);
+        if (slot->data == NULL) {
+            push_error("Cannot allocate memory to play the GIF.");
+            return;
+        }
+        memcpy(slot->data, data, slot->size);
+        gif_event(slot, AOS_EVENT_GIF_READY);
+        return;
+    }
+    if (g.gif_download.slot != NULL) {
+        push_error("A GIF is already downloading.");
+        return;
+    }
+    if (linphone_content_get_file_size(slot->content) > AOS_GIF_MAX_BYTES) {
+        push_error("The GIF exceeds 4 MiB.");
+        return;
+    }
+    LinphoneChatMessageCbs *callbacks = linphone_factory_create_chat_message_cbs(g.factory);
+    if (callbacks == NULL) {
+        push_error("Cannot start the GIF download.");
+        return;
+    }
+    g.gif_download.slot = slot;
+    g.gif_download.callbacks = callbacks;
+    clock_gettime(CLOCK_MONOTONIC, &g.gif_download.started);
+    linphone_chat_message_cbs_set_file_transfer_recv(callbacks, on_gif_bytes);
+    linphone_chat_message_cbs_set_msg_state_changed(callbacks, on_gif_state);
+    linphone_chat_message_add_callbacks(slot->message, callbacks);
+    if (!linphone_chat_message_download_content(slot->message, slot->content)) {
+        g.gif_download.result = -1;
+    }
+}
+
 static void on_message_received(LinphoneCore *core, LinphoneChatRoom *room, LinphoneChatMessage *message) {
     (void)core;
     (void)room;
     CORE_THREAD_ONLY();
-    const char *text = linphone_chat_message_get_utf8_text(message);
-    if (text == NULL) {
-        return; /* no text part */
+    const char *text = NULL;
+    for (const bctbx_list_t *it = linphone_chat_message_get_contents(message); it != NULL; it = bctbx_list_next(it)) {
+        const LinphoneContent *content = bctbx_list_get_data(it);
+        const char *type = linphone_content_get_type(content);
+        const char *subtype = linphone_content_get_subtype(content);
+        if (type != NULL && subtype != NULL && strcasecmp(type, "text") == 0 && strcasecmp(subtype, "plain") == 0) {
+            text = linphone_content_get_utf8_text(content);
+            break;
+        }
     }
-    struct aos_core_event event;
-    event_init(&event, AOS_EVENT_MESSAGE);
-    copy_address(event.peer, sizeof(event.peer), linphone_chat_message_get_from_address(message));
-    copy_utf8(event.text, sizeof(event.text), text);
-    push_event(&event);
+    if (text != NULL) {
+        struct aos_core_event event;
+        event_init(&event, AOS_EVENT_MESSAGE);
+        copy_address(event.peer, sizeof(event.peer), linphone_chat_message_get_from_address(message));
+        copy_utf8(event.text, sizeof(event.text), text);
+        push_event(&event);
+    }
+    announce_gifs(message);
 }
 
 static LinphoneChatRoom *basic_chat_room(const LinphoneAddress *peer) {
@@ -1734,6 +2044,9 @@ static int create_core(void) {
     int saved_encryption = linphone_config_get_int(config, "app", "aos_settings_version", 0) >= SETTINGS_VERSION &&
                            linphone_config_has_entry(config, "sip", "media_encryption");
     g.saved_initiate = linphone_config_has_entry(config, "video", "automatically_initiate");
+    /* The SDK picks the HTTP provider's address family when it creates the
+       core. The Amiga network stacks need a native IPv4 socket. */
+    linphone_config_set_int(config, "sip", "use_ipv6", FALSE);
     /* The devices of the program join the factory of the core in
        aos_ms_factory_init(), before the core reads its settings. */
     g.core = linphone_factory_create_core_with_config_3(g.factory, config, NULL);
@@ -1741,6 +2054,8 @@ static int create_core(void) {
     if (g.core == NULL) {
         return 0;
     }
+    setup_message_expiry();
+    linphone_core_add_content_type_support(g.core, "image/gif");
     if (!g.devices_registered) {
         register_devices_late();
     }
@@ -1816,6 +2131,7 @@ static void run_command(struct command *cmd) {
     case CORE_CMD_SNAPSHOT: do_snapshot(cmd); break;
     case CORE_CMD_VIDEO: do_set_video(cmd); break;
     case CORE_CMD_MESSAGE: do_message(cmd); break;
+    case CORE_CMD_OPEN_GIF: do_open_gif(cmd->id); break;
     case CORE_CMD_SETTINGS: apply_settings(cmd); break;
     case CORE_CMD_STOP: g.stop = 1; break;
     }
@@ -1838,6 +2154,10 @@ static void destroy_core(void) {
             linphone_chat_message_unref(g.messages[i].message);
             memset(&g.messages[i], 0, sizeof(g.messages[i]));
         }
+    }
+    finish_gif(TRUE);
+    for (int i = 0; i < MAX_GIFS; ++i) {
+        clear_gif(&g.gifs[i]);
     }
     /* Removed accounts still unregistering lose their password now, so
        that linphonerc does not keep it. */
@@ -1880,6 +2200,7 @@ static void *core_main(void *arg) {
                 run_command(&cmd);
             }
             linphone_core_iterate(g.core);
+            finish_gif(FALSE);
             apply_waiting_camera();
             if (publish_lost_events()) {
                 g.config.notify(g.config.context);
@@ -1962,6 +2283,10 @@ void aos_core_stop(void) {
     }
     pthread_join(g.thread, NULL);
     g.started = 0;
+    struct aos_core_event event;
+    while (aos_queue_pop(&g.events, &event)) {
+        free(event.gif_data);
+    }
     pthread_mutex_destroy(&g.settings_lock);
     pthread_mutex_destroy(&g.lock);
     aos_queue_destroy(&g.events);
@@ -2052,6 +2377,10 @@ int aos_core_send_message(const char *peer, const char *text) {
     copy_text(cmd.address, sizeof(cmd.address), peer);
     copy_utf8(cmd.text, sizeof(cmd.text), text);
     return push_command(&cmd) == 0 ? cmd.id : -1;
+}
+
+int aos_core_open_gif(int id) {
+    return simple_command(CORE_CMD_OPEN_GIF, id, "");
 }
 
 int aos_core_get_settings(struct aos_core_settings *out) {

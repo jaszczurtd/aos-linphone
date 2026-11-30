@@ -14,7 +14,9 @@
  * signal, after which the video areas draw the newest picture.
  */
 #include "gui.h"
+#include "contacts.h"
 #include "core.h"
+#include "gif_player.h"
 #include "lamp.h"
 #include "mui_compat.h"
 #include "settings.h"
@@ -36,6 +38,7 @@
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -79,6 +82,17 @@
 #define MUIM_Phone_SaveSettings  PHONE_METHOD(22)
 #define MUIM_Phone_CloseSettings PHONE_METHOD(23)
 #define MUIM_Phone_AhiPrefs      PHONE_METHOD(24)
+#define MUIM_Phone_OpenEmoji     PHONE_METHOD(25)
+#define MUIM_Phone_CloseEmoji    PHONE_METHOD(26)
+#define MUIM_Phone_InsertEmoji   PHONE_METHOD(27)
+#define MUIM_Phone_CloseChat     PHONE_METHOD(28)
+#define MUIM_Phone_OpenContacts  PHONE_METHOD(29)
+#define MUIM_Phone_PickContact   PHONE_METHOD(30)
+#define MUIM_Phone_NewContact    PHONE_METHOD(31)
+#define MUIM_Phone_SaveContact   PHONE_METHOD(32)
+#define MUIM_Phone_RemoveContact PHONE_METHOD(33)
+#define MUIM_Phone_UseContact    PHONE_METHOD(34)
+#define MUIM_Phone_PlayGif       PHONE_METHOD(35)
 
 #define MAX_ACCOUNTS 8
 
@@ -136,10 +150,24 @@ struct chat {
     Object *win;
     Object *list;
     Object *input;
+    Object *play_gif;
     int open_lines;
     unsigned last_used;
     char peer[AOS_CORE_ADDR_MAX]; /* UTF-8, as typed or as received */
     char title[AOS_CORE_ADDR_MAX + 16];
+};
+
+struct chat_list_data {
+    Object *icons[AOS_EMOJI_COUNT];
+    IPTR images[AOS_EMOJI_COUNT];
+    char escapes[AOS_EMOJI_COUNT][2 * sizeof(IPTR) + 5];
+    const char *image_specs[AOS_EMOJI_COUNT];
+    char rendered[LINE_MAX_LEN * AOS_TEXT_CHAT_DISPLAY_FACTOR];
+};
+
+struct chat_row {
+    int gif;
+    char line[LINE_MAX_LEN];
 };
 
 static struct {
@@ -158,6 +186,8 @@ static struct {
 
     struct MUI_CustomClass *video_class;
     struct MUI_CustomClass *lamp_class;
+    struct MUI_CustomClass *chat_list_class;
+    struct MUI_CustomClass *gif_class;
     Object *account_lamp; /* state of the registration */
     Object *ring_lamp;    /* animated while the call in the call window rings */
     struct aos_video_surface *surface;
@@ -177,7 +207,15 @@ static struct {
     int rows[AOS_CORE_MAX_CALLS]; /* call id of each row of the call list */
     struct gui_call shown;        /* the call in the call window; id 0: none */
     struct chat chats[MAX_CHATS];
+    Object *emoji_win;
+    Object *gif_win;
+    struct chat *emoji_chat; /* the draft that opened the picker */
     unsigned use_counter;
+    struct {
+        const char *data_dir;
+        struct aos_contacts book;
+        Object *win, *list, *name, *address;
+    } contacts;
     int sip_port;
     struct gui_account accounts[MAX_ACCOUNTS];
     int account_count;
@@ -291,18 +329,24 @@ static void show_error(const char *format, ...) {
             *c = ' ';
         }
     }
-    IPTR open = FALSE, account_open = FALSE, settings_open = FALSE;
+    IPTR open = FALSE, account_open = FALSE, settings_open = FALSE, contacts_open = FALSE;
     get(gui.error_win, MUIA_Window_Open, &open);
     get(gui.account_win, MUIA_Window_Open, &account_open);
+    if (gui.contacts.win != NULL) {
+        get(gui.contacts.win, MUIA_Window_Open, &contacts_open);
+    }
     if (aos_settings_window() != NULL) {
         get(aos_settings_window(), MUIA_Window_Open, &settings_open);
     }
     if (open) {
         set(gui.error_win, MUIA_Window_Open, FALSE); /* to fit the new text */
     }
-    set(gui.error_win, MUIA_Window_RefWindow,
-        (IPTR)(settings_open ? aos_settings_window() : account_open ? gui.account_win
-                                                                    : gui.main_win));
+    Object *parent = settings_open ? aos_settings_window() : account_open ? gui.account_win
+                                                                          : gui.main_win;
+    if (contacts_open) {
+        parent = gui.contacts.win;
+    }
+    set(gui.error_win, MUIA_Window_RefWindow, (IPTR)parent);
     set_text(gui.error_text, shown);
     set(gui.error_win, MUIA_Window_Open, TRUE);
     set(gui.error_win, MUIA_Window_ActiveObject, (IPTR)gui.error_ok);
@@ -911,7 +955,7 @@ static IPTR do_call(void) {
     char address[AOS_CORE_ADDR_MAX];
     string_utf8(gui.address_str, address, sizeof(address));
     if (address[0] == '\0') {
-        status("enter an address or a user name to call");
+        show_error("Enter a SIP address or a user name in the Address field.");
         return FALSE;
     }
     if (aos_core_call(address) != 0) {
@@ -1018,6 +1062,137 @@ static int level_percent(float db) {
 
 /* ---- chat ---- */
 
+/* Dtpic borrows the name. The paths must outlive the picture objects. */
+enum { CHAT_EMOJI_SIZE = 24 };
+#define EMOJI_FILES(code) \
+    { "PROGDIR:share/emoji/24/" code ".png", "PROGDIR:share/emoji/32/" code ".png" }
+static const struct {
+    const char *small;
+    const char *large;
+} emoji_files[AOS_EMOJI_COUNT] = {
+    [AOS_EMOJI_SMILE] = EMOJI_FILES("1f642"),
+    [AOS_EMOJI_GRIN] = EMOJI_FILES("1f600"),
+    [AOS_EMOJI_LAUGH] = EMOJI_FILES("1f602"),
+    [AOS_EMOJI_WINK] = EMOJI_FILES("1f609"),
+    [AOS_EMOJI_SAD] = EMOJI_FILES("1f622"),
+    [AOS_EMOJI_SURPRISED] = EMOJI_FILES("1f62e"),
+    [AOS_EMOJI_HEART] = EMOJI_FILES("2764"),
+    [AOS_EMOJI_THUMBS_UP] = EMOJI_FILES("1f44d"),
+    [AOS_EMOJI_THUMBS_DOWN] = EMOJI_FILES("1f44e"),
+    [AOS_EMOJI_PARTY] = EMOJI_FILES("1f389"),
+    [AOS_EMOJI_THANKS] = EMOJI_FILES("1f64f"),
+    [AOS_EMOJI_TECHNOLOGIST] = EMOJI_FILES("1f469-200d-1f4bb"),
+    [AOS_EMOJI_KISS] = EMOJI_FILES("1f618"),
+    [AOS_EMOJI_TONGUE] = EMOJI_FILES("1f61b"),
+    [AOS_EMOJI_WINK_TONGUE] = EMOJI_FILES("1f61c"),
+    [AOS_EMOJI_COOL] = EMOJI_FILES("1f60e"),
+    [AOS_EMOJI_CRY] = EMOJI_FILES("1f62d"),
+    [AOS_EMOJI_BLUSH] = EMOJI_FILES("1f633"),
+    [AOS_EMOJI_CONFUSED] = EMOJI_FILES("1f615"),
+    [AOS_EMOJI_ANGRY] = EMOJI_FILES("1f620"),
+    [AOS_EMOJI_EYE_ROLL] = EMOJI_FILES("1f644"),
+    [AOS_EMOJI_ANGEL] = EMOJI_FILES("1f607"),
+    [AOS_EMOJI_DEVIL] = EMOJI_FILES("1f608"),
+    [AOS_EMOJI_ROFL] = EMOJI_FILES("1f923"),
+    [AOS_EMOJI_HUG] = EMOJI_FILES("1f917"),
+    [AOS_EMOJI_CLAP] = EMOJI_FILES("1f44f"),
+    [AOS_EMOJI_WAVE] = EMOJI_FILES("1f44b"),
+    [AOS_EMOJI_BEER] = EMOJI_FILES("1f37a"),
+    [AOS_EMOJI_ROSE] = EMOJI_FILES("1f339"),
+    [AOS_EMOJI_OK_HAND] = EMOJI_FILES("1f44c"),
+};
+#undef EMOJI_FILES
+
+static Object *emoji_picture(size_t index, BOOL large, const char *help) {
+    const char *path = large ? emoji_files[index].large : emoji_files[index].small;
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return NULL;
+    }
+    fclose(file);
+    if (help == NULL) {
+        return MUI_NewObject(MUIC_Dtpic, MUIA_Dtpic_Name, (IPTR)path, TAG_DONE);
+    }
+    return MUI_NewObject(MUIC_Dtpic, MUIA_Dtpic_Name, (IPTR)path, ButtonFrame,
+                         MUIA_Background, MUII_ButtonBack, MUIA_InputMode, MUIV_InputMode_RelVerify,
+                         MUIA_Dtpic_DarkenSelState, TRUE, MUIA_ShortHelp, (IPTR)help, TAG_DONE);
+}
+
+static Object *emoji_launcher(void) {
+    Object *button = emoji_picture(AOS_EMOJI_SMILE, FALSE, "Insert emoji");
+    if (button == NULL) {
+        button = PopButton(MUII_PopUp);
+        if (button != NULL) {
+            set(button, MUIA_ShortHelp, (IPTR) "Insert emoji");
+        }
+    }
+    return button;
+}
+
+/* Keep UTF-8 in each row. MUI's list image handle lives only while the
+   window is open, so build the display string when the list asks for it. */
+SDISPATCHER(chat_list_dispatcher) {
+    switch (msg->MethodID) {
+    case MUIM_List_Construct: {
+        const struct chat_row *input = ((struct MUIP_List_Construct *)msg)->entry;
+        struct chat_row *row = malloc(sizeof(*row));
+        if (row != NULL) {
+            row->gif = input->gif;
+            copy_text(row->line, sizeof(row->line), input->line);
+        }
+        return (IPTR)row;
+    }
+    case MUIM_List_Destruct:
+        free(((struct MUIP_List_Destruct *)msg)->entry);
+        return 0;
+    case MUIM_Setup: {
+        if (!DoSuperMethodA(cl, obj, msg)) {
+            return FALSE;
+        }
+        struct chat_list_data *data = INST_DATA(cl, obj);
+        for (size_t i = 0; i < AOS_EMOJI_COUNT; ++i) {
+            data->icons[i] = emoji_picture(i, FALSE, NULL);
+            if (data->icons[i] == NULL) {
+                continue;
+            }
+            data->images[i] = DoMethod(obj, MUIM_List_CreateImage, (IPTR)data->icons[i], 0);
+            if (data->images[i] != 0) {
+                /* Dtpic sets FillArea for transparent pictures during Setup. */
+                set(data->icons[i], MUIA_FillArea, FALSE);
+                snprintf(data->escapes[i], sizeof(data->escapes[i]), "\33O[%08lx]", (unsigned long)data->images[i]);
+                data->image_specs[i] = data->escapes[i];
+            }
+        }
+        return TRUE;
+    }
+    case MUIM_Cleanup: {
+        struct chat_list_data *data = INST_DATA(cl, obj);
+        for (size_t i = 0; i < AOS_EMOJI_COUNT; ++i) {
+            if (data->icons[i] != NULL) {
+                DoMethod(obj, MUIM_List_DeleteImage, data->images[i]);
+                MUI_DisposeObject(data->icons[i]);
+                data->icons[i] = NULL;
+                data->images[i] = 0;
+                data->image_specs[i] = NULL;
+            }
+        }
+        break;
+    }
+    case MUIM_List_Display: {
+        struct MUIP_List_Display *display = (struct MUIP_List_Display *)msg;
+        if (display->entry != NULL) {
+            struct chat_list_data *data = INST_DATA(cl, obj);
+            const struct chat_row *row = display->entry;
+            aos_text_chat_display(row->line, data->rendered, sizeof(data->rendered), data->image_specs);
+            display->array[0] = (STRPTR)data->rendered;
+            return TRUE;
+        }
+        break;
+    }
+    }
+    return DoSuperMethodA(cl, obj, msg);
+}
+
 static struct chat *find_chat(const char *peer) {
     char key[AOS_CORE_ADDR_MAX], other[AOS_CORE_ADDR_MAX];
     peer_key(peer, key, sizeof(key));
@@ -1034,7 +1209,7 @@ static struct chat *find_chat(const char *peer) {
 
 static Object *create_chat_window(int index) {
     struct chat *chat = &gui.chats[index];
-    Object *send = NULL;
+    Object *send = NULL, *emoji_button = NULL;
     /* clang-format off */
     Object *win = WindowObject,
         MUIA_Window_Title, (IPTR)chat->title,
@@ -1043,12 +1218,10 @@ static Object *create_chat_window(int index) {
         MUIA_Window_Height, MUIV_Window_Height_Screen(40),
         WindowContents, VGroup,
             Child, ListviewObject,
-                MUIA_Listview_Input, FALSE,
-                MUIA_Listview_List, chat->list = ListObject,
+                MUIA_Listview_List, chat->list = NewObject(gui.chat_list_class->mcc_Class, NULL,
                     ReadListFrame,
-                    MUIA_List_ConstructHook, MUIV_List_ConstructHook_String,
-                    MUIA_List_DestructHook, MUIV_List_DestructHook_String,
-                End,
+                    MUIA_List_MinLineHeight, CHAT_EMOJI_SIZE + 2,
+                    TAG_DONE),
             End,
             Child, HGroup,
                 Child, chat->input = StringObject,
@@ -1056,6 +1229,8 @@ static Object *create_chat_window(int index) {
                     MUIA_String_MaxLen, INPUT_MAX,
                     MUIA_CycleChain, 1,
                 End,
+                Child, emoji_button = emoji_launcher(),
+                Child, chat->play_gif = SimpleButton("_Play GIF"),
                 Child, send = SimpleButton("_Send"),
             End,
         End,
@@ -1065,11 +1240,109 @@ static Object *create_chat_window(int index) {
         return NULL;
     }
     set(send, MUIA_CycleChain, 1);
+    set(emoji_button, MUIA_CycleChain, 1);
+    SetAttrs(chat->play_gif, MUIA_ShowMe, FALSE, MUIA_CycleChain, 1, TAG_DONE);
     DoMethod(gui.app, OM_ADDMEMBER, (IPTR)win);
-    DoMethod(win, MUIM_Notify, MUIA_Window_CloseRequest, TRUE, MUIV_Notify_Self, 3, MUIM_Set, MUIA_Window_Open, FALSE);
+    DoMethod(win, MUIM_Notify, MUIA_Window_CloseRequest, TRUE, gui.app, 2, MUIM_Phone_CloseChat, index);
+    DoMethod(emoji_button, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 2, MUIM_Phone_OpenEmoji, index);
+    DoMethod(chat->play_gif, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 2, MUIM_Phone_PlayGif, index);
     DoMethod(send, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 2, MUIM_Phone_SendChat, index);
     DoMethod(chat->input, MUIM_Notify, MUIA_String_Acknowledge, MUIV_EveryTime, gui.app, 2, MUIM_Phone_SendChat, index);
     return win;
+}
+
+static IPTR close_emoji(void) {
+    if (gui.emoji_win != NULL) {
+        set(gui.emoji_win, MUIA_Window_Open, FALSE);
+    }
+    gui.emoji_chat = NULL;
+    return 0;
+}
+
+static IPTR close_chat(int index) {
+    struct chat *chat = &gui.chats[index];
+    if (gui.emoji_chat == chat) {
+        close_emoji();
+    }
+    set(chat->win, MUIA_Window_Open, FALSE);
+    return 0;
+}
+
+static Object *create_emoji_window(void) {
+    Object *choices = NULL;
+    /* clang-format off */
+    Object *win = WindowObject,
+        MUIA_Window_Title, (IPTR)"Emoji",
+        WindowContents, choices = ColGroup(6), End,
+    End;
+    /* clang-format on */
+    if (win == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < AOS_EMOJI_COUNT; ++i) {
+        const char *name = aos_text_emoji_name(i);
+        Object *button = emoji_picture(i, TRUE, name);
+        if (button == NULL) {
+            button = SimpleButton(name);
+        }
+        if (button == NULL) {
+            MUI_DisposeObject(win);
+            return NULL;
+        }
+        DoMethod(choices, OM_ADDMEMBER, (IPTR)button);
+        set(button, MUIA_CycleChain, 1);
+        DoMethod(button, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 2, MUIM_Phone_InsertEmoji, (IPTR)i);
+    }
+    DoMethod(gui.app, OM_ADDMEMBER, (IPTR)win);
+    DoMethod(win, MUIM_Notify, MUIA_Window_CloseRequest, TRUE, gui.app, 1, MUIM_Phone_CloseEmoji);
+    return win;
+}
+
+static IPTR open_emoji(int index) {
+    if (gui.emoji_win == NULL) {
+        gui.emoji_win = create_emoji_window();
+    }
+    if (gui.emoji_win == NULL) {
+        show_error("cannot open the emoji picker");
+        return FALSE;
+    }
+    gui.emoji_chat = &gui.chats[index];
+    set(gui.emoji_win, MUIA_Window_Open, TRUE);
+    set(gui.emoji_win, MUIA_Window_Activate, TRUE);
+    return TRUE;
+}
+
+static const char *chat_draft(struct chat *chat) {
+    STRPTR contents = NULL;
+    get(chat->input, MUIA_String_Contents, &contents);
+    return contents != NULL ? (const char *)contents : "";
+}
+
+static IPTR insert_emoji(size_t index) {
+    struct chat *chat = gui.emoji_chat;
+    const char *name = aos_text_emoji_name(index);
+    if (chat == NULL || name == NULL) {
+        return FALSE;
+    }
+    const char *draft = chat_draft(chat);
+    size_t used = strlen(draft), added = strlen(name);
+    close_emoji();
+    if (used + added >= INPUT_MAX) {
+        show_error("the message is too long to insert an emoji");
+        return FALSE;
+    }
+    IPTR cursor = 0;
+    get(chat->input, MUIA_String_BufferPos, &cursor);
+    size_t pos = cursor <= used ? cursor : used;
+    char edited[INPUT_MAX];
+    memcpy(edited, draft, pos);
+    memcpy(edited + pos, name, added);
+    memcpy(edited + pos + added, draft + pos, used - pos + 1);
+    set(chat->input, MUIA_String_Contents, (IPTR)edited);
+    set(chat->win, MUIA_Window_Activate, TRUE);
+    set(chat->win, MUIA_Window_ActiveObject, (IPTR)chat->input);
+    set(chat->input, MUIA_String_BufferPos, (IPTR)(pos + added));
+    return TRUE;
 }
 
 /* Sets the address the window sends to, and its title. */
@@ -1106,7 +1379,12 @@ static struct chat *open_chat(const char *peer, BOOL typed) {
         }
         chat = &gui.chats[pick];
         if (chat->win != NULL) {
+            if (gui.emoji_chat == chat) {
+                close_emoji();
+            }
             DoMethod(chat->list, MUIM_List_Clear);
+            set(chat->play_gif, MUIA_ShowMe, FALSE);
+            set(chat->input, MUIA_String_Contents, (IPTR) "");
         }
         chat->open_lines = 0;
         set_chat_peer(chat, peer);
@@ -1125,19 +1403,52 @@ static struct chat *open_chat(const char *peer, BOOL typed) {
     return chat;
 }
 
-static void chat_line(struct chat *chat, const char *who, const char *utf8) {
-    char line[LINE_MAX_LEN], shown[LINE_MAX_LEN];
+static void add_chat_row(struct chat *chat, const char *who, const char *utf8, int gif) {
+    struct chat_row row;
+    row.gif = gif;
     time_t now = time(NULL);
     struct tm *tm = localtime(&now);
-    snprintf(line, sizeof(line), "[%02d:%02d] %s: %s", tm != NULL ? tm->tm_hour : 0, tm != NULL ? tm->tm_min : 0,
+    snprintf(row.line, sizeof(row.line), "[%02d:%02d] %s: %s", tm != NULL ? tm->tm_hour : 0, tm != NULL ? tm->tm_min : 0,
              who, utf8);
-    to_display(line, shown, sizeof(shown));
-    DoMethod(chat->list, MUIM_List_InsertSingle, (IPTR)shown, MUIV_List_Insert_Bottom);
+    DoMethod(chat->list, MUIM_List_InsertSingle, (IPTR)&row, MUIV_List_Insert_Bottom);
     if (++chat->open_lines > CHAT_LINES_MAX) {
         DoMethod(chat->list, MUIM_List_Remove, MUIV_List_Remove_First);
         --chat->open_lines;
     }
     DoMethod(chat->list, MUIM_List_Jump, MUIV_List_Jump_Bottom);
+}
+
+static void chat_line(struct chat *chat, const char *who, const char *utf8) {
+    add_chat_row(chat, who, utf8, 0);
+}
+
+static IPTR play_gif(int index) {
+    struct chat_row *row = NULL;
+    DoMethod(gui.chats[index].list, MUIM_List_GetEntry, MUIV_List_GetEntry_Active, (IPTR)&row);
+    if (row == NULL || row->gif == 0) {
+        show_error("Select a GIF in the chat first.");
+        return FALSE;
+    }
+    if (aos_core_open_gif(row->gif) != 0) {
+        show_error("The core is busy. Try opening the GIF again.");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void show_gif(unsigned char *bytes, size_t size) {
+    Object *win = aos_gif_window_new(gui.gif_class, gui.app, bytes, size);
+    if (win == NULL) {
+        show_error("Cannot open the GIF animation.");
+        return;
+    }
+    if (gui.gif_win != NULL) {
+        set(gui.gif_win, MUIA_Window_Open, FALSE);
+        DoMethod(gui.app, OM_REMMEMBER, (IPTR)gui.gif_win);
+        MUI_DisposeObject(gui.gif_win);
+    }
+    gui.gif_win = win;
+    set(win, MUIA_Window_Open, TRUE);
 }
 
 static int send_text(struct chat *chat, const char *utf8) {
@@ -1156,13 +1467,19 @@ static IPTR do_send_chat(int index) {
         return FALSE;
     }
     struct chat *chat = &gui.chats[index];
-    char text[AOS_CORE_TEXT_MAX];
-    string_utf8(chat->input, text, sizeof(text));
+    char draft[INPUT_MAX * 4 + 1], text[AOS_CORE_TEXT_MAX];
+    aos_text_to_utf8(chat_draft(chat), draft, sizeof(draft));
+    if (aos_text_expand_emoji(draft, text, sizeof(text)) != 0) {
+        show_error("the message is too long to send");
+        return FALSE;
+    }
     if (text[0] == '\0') {
         return FALSE;
     }
     int rc = send_text(chat, text);
-    set(chat->input, MUIA_String_Contents, (IPTR) "");
+    if (rc == 0) {
+        set(chat->input, MUIA_String_Contents, (IPTR) "");
+    }
     set(chat->win, MUIA_Window_ActiveObject, (IPTR)chat->input);
     chat->last_used = ++gui.use_counter;
     return rc == 0;
@@ -1172,7 +1489,7 @@ static IPTR do_open_chat(void) {
     char address[AOS_CORE_ADDR_MAX];
     string_utf8(gui.address_str, address, sizeof(address));
     if (address[0] == '\0') {
-        status("enter an address or a user name to chat with");
+        show_error("Enter a SIP address or a user name in the Address field.");
         return FALSE;
     }
     struct chat *chat = open_chat(address, TRUE);
@@ -1180,6 +1497,208 @@ static IPTR do_open_chat(void) {
         set(chat->win, MUIA_Window_ActiveObject, (IPTR)chat->input);
     }
     return chat != NULL;
+}
+
+/* ---- contacts ---- */
+
+static LONG active_contact(void) {
+    IPTR row = MUIV_List_Active_Off;
+    get(gui.contacts.list, MUIA_List_Active, &row);
+    return (LONG)row >= 0 && (size_t)row < gui.contacts.book.count ? (LONG)row : MUIV_List_Active_Off;
+}
+
+static void fill_contact(const char *name, const char *address) {
+    char shown[AOS_CORE_ADDR_MAX];
+    to_display(name, shown, AOS_CONTACT_NAME_MAX);
+    set(gui.contacts.name, MUIA_String_Contents, (IPTR)shown);
+    to_display(address, shown, sizeof(shown));
+    set(gui.contacts.address, MUIA_String_Contents, (IPTR)shown);
+}
+
+static IPTR pick_contact(void) {
+    LONG row = active_contact();
+    if (row >= 0) {
+        const struct aos_contact *entry = &gui.contacts.book.entries[row];
+        fill_contact(entry->name, entry->address);
+    }
+    return 0;
+}
+
+static IPTR new_contact(void) {
+    char address[AOS_CORE_ADDR_MAX];
+    string_utf8(gui.address_str, address, sizeof(address));
+    set(gui.contacts.list, MUIA_List_Active, MUIV_List_Active_Off);
+    fill_contact("", address);
+    set(gui.contacts.win, MUIA_Window_ActiveObject, (IPTR)gui.contacts.name);
+    return 0;
+}
+
+static void refresh_contacts(LONG row) {
+    Object *list = gui.contacts.list;
+    set(list, MUIA_List_Quiet, TRUE);
+    DoMethod(list, MUIM_List_Clear);
+    for (size_t i = 0; i < gui.contacts.book.count; ++i) {
+        const struct aos_contact *entry = &gui.contacts.book.entries[i];
+        char line[AOS_CONTACT_NAME_MAX + AOS_CORE_ADDR_MAX + 4], shown[sizeof(line)];
+        if (entry->name[0] == '\0') {
+            copy_text(line, sizeof(line), entry->address);
+        } else {
+            snprintf(line, sizeof(line), "%s  <%s>", entry->name, entry->address);
+        }
+        to_display(line, shown, sizeof(shown));
+        DoMethod(list, MUIM_List_InsertSingle, (IPTR)shown, MUIV_List_Insert_Bottom);
+    }
+    set(list, MUIA_List_Active, row);
+    set(list, MUIA_List_Quiet, FALSE);
+    pick_contact();
+}
+
+static BOOL write_contacts(const struct aos_contacts *updated, LONG row) {
+    if (aos_contacts_save(gui.contacts.data_dir, updated) != 0) {
+        show_error("Cannot save the address book.");
+        return FALSE;
+    }
+    gui.contacts.book = *updated;
+    refresh_contacts(row);
+    return TRUE;
+}
+
+static IPTR save_contact(void) {
+    char name[AOS_CONTACT_NAME_MAX * 4], address[AOS_CORE_ADDR_MAX * 4];
+    string_utf8(gui.contacts.name, name, sizeof(name));
+    string_utf8(gui.contacts.address, address, sizeof(address));
+    if (strlen(name) >= AOS_CONTACT_NAME_MAX || strlen(address) >= AOS_CORE_ADDR_MAX) {
+        show_error("The contact name or address is too long.");
+        return FALSE;
+    }
+    struct aos_contact entry = {0};
+    trim_copy(entry.name, sizeof(entry.name), name);
+    trim_copy(entry.address, sizeof(entry.address), address);
+    if (!aos_contact_valid(&entry)) {
+        show_error("Enter a SIP address or a user name for this contact.");
+        return FALSE;
+    }
+    struct aos_contacts updated = gui.contacts.book;
+    LONG row = active_contact();
+    if (row < 0) {
+        if (updated.count == AOS_CONTACTS_MAX) {
+            show_error("The address book is full.");
+            return FALSE;
+        }
+        row = (LONG)updated.count++;
+    }
+    updated.entries[row] = entry;
+    return write_contacts(&updated, row);
+}
+
+static IPTR remove_contact(void) {
+    LONG row = active_contact();
+    if (row < 0) {
+        show_error("Select the contact to remove.");
+        return FALSE;
+    }
+    char address[AOS_CORE_ADDR_MAX];
+    to_display(gui.contacts.book.entries[row].address, address, sizeof(address));
+    if (MUI_Request(gui.app, gui.contacts.win, 0, (STRPTR) "Contacts", (STRPTR) "_Remove|_Cancel",
+                    (STRPTR) "Remove %s from the address book?", (IPTR)address) == 0) {
+        return FALSE;
+    }
+    struct aos_contacts updated = gui.contacts.book;
+    --updated.count;
+    memmove(&updated.entries[row], &updated.entries[row + 1], (updated.count - (size_t)row) * sizeof(updated.entries[0]));
+    if (!write_contacts(&updated, MUIV_List_Active_Off)) {
+        return FALSE;
+    }
+    new_contact();
+    return TRUE;
+}
+
+static IPTR use_contact(void) {
+    LONG row = active_contact();
+    if (row < 0) {
+        show_error("Select a contact to use.");
+        return FALSE;
+    }
+    char shown[AOS_CORE_ADDR_MAX];
+    to_display(gui.contacts.book.entries[row].address, shown, sizeof(shown));
+    set(gui.address_str, MUIA_String_Contents, (IPTR)shown);
+    set(gui.contacts.win, MUIA_Window_Open, FALSE);
+    set(gui.main_win, MUIA_Window_Activate, TRUE);
+    set(gui.main_win, MUIA_Window_ActiveObject, (IPTR)gui.address_str);
+    return TRUE;
+}
+
+static Object *create_contacts_window(void) {
+    Object *view, *use, *add, *save, *remove;
+    /* clang-format off */
+    Object *win = WindowObject,
+        MUIA_Window_Title, (IPTR)"Contacts",
+        MUIA_Window_ID, MAKE_ID('A', 'P', 'C', 'T'),
+        MUIA_Window_Width, MUIV_Window_Width_Screen(40),
+        MUIA_Window_Height, MUIV_Window_Height_Screen(35),
+        WindowContents, VGroup,
+            Child, view = ListviewObject,
+                MUIA_CycleChain, 1,
+                MUIA_Listview_List, gui.contacts.list = ListObject,
+                    InputListFrame,
+                    MUIA_List_ConstructHook, MUIV_List_ConstructHook_String,
+                    MUIA_List_DestructHook, MUIV_List_DestructHook_String,
+                End,
+            End,
+            Child, ColGroup(2),
+                Child, Label2("Name:"),
+                Child, gui.contacts.name = StringObject, StringFrame,
+                    MUIA_String_MaxLen, AOS_CONTACT_NAME_MAX, MUIA_CycleChain, 1,
+                End,
+                Child, Label2("Address:"),
+                Child, gui.contacts.address = StringObject, StringFrame,
+                    MUIA_String_MaxLen, AOS_CORE_ADDR_MAX, MUIA_CycleChain, 1,
+                End,
+            End,
+            Child, HGroup,
+                Child, use = SimpleButton("_Use address"),
+                Child, add = SimpleButton("_New"),
+                Child, save = SimpleButton("_Save"),
+                Child, remove = SimpleButton("_Remove..."),
+            End,
+        End,
+    End;
+    /* clang-format on */
+    if (win == NULL) {
+        return NULL;
+    }
+    DoMethod(gui.app, OM_ADDMEMBER, (IPTR)win);
+    DoMethod(win, MUIM_Notify, MUIA_Window_CloseRequest, TRUE, MUIV_Notify_Self, 3, MUIM_Set, MUIA_Window_Open, FALSE);
+    DoMethod(gui.contacts.list, MUIM_Notify, MUIA_List_Active, MUIV_EveryTime, gui.app, 1, MUIM_Phone_PickContact);
+    DoMethod(view, MUIM_Notify, MUIA_Listview_DoubleClick, TRUE, gui.app, 1, MUIM_Phone_UseContact);
+    DoMethod(use, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 1, MUIM_Phone_UseContact);
+    DoMethod(add, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 1, MUIM_Phone_NewContact);
+    DoMethod(save, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 1, MUIM_Phone_SaveContact);
+    DoMethod(remove, MUIM_Notify, MUIA_Pressed, FALSE, gui.app, 1, MUIM_Phone_RemoveContact);
+    set(use, MUIA_CycleChain, 1);
+    set(add, MUIA_CycleChain, 1);
+    set(save, MUIA_CycleChain, 1);
+    set(remove, MUIA_CycleChain, 1);
+    return win;
+}
+
+static IPTR open_contacts(void) {
+    if (gui.contacts.win == NULL) {
+        if (aos_contacts_load(gui.contacts.data_dir, &gui.contacts.book) != 0) {
+            show_error("Cannot read the address book.");
+            return FALSE;
+        }
+        gui.contacts.win = create_contacts_window();
+        if (gui.contacts.win == NULL) {
+            show_error("Cannot open the address book.");
+            return FALSE;
+        }
+        refresh_contacts(MUIV_List_Active_Off);
+        new_contact();
+    }
+    set(gui.contacts.win, MUIA_Window_Open, TRUE);
+    set(gui.contacts.win, MUIA_Window_Activate, TRUE);
+    return TRUE;
 }
 
 /* ---- settings ---- */
@@ -1365,6 +1884,19 @@ static void on_event(const struct aos_core_event *event) {
             peer_key(event->peer, who, sizeof(who));
             chat_line(chat, who, event->text);
         }
+        break;
+    case AOS_EVENT_GIF:
+        chat = open_chat(event->peer, FALSE);
+        if (chat != NULL) {
+            char label[AOS_CORE_NAME_MAX + sizeof("GIF: ")];
+            peer_key(event->peer, who, sizeof(who));
+            snprintf(label, sizeof(label), "GIF: %.*s", AOS_CORE_NAME_MAX - 1, event->text);
+            add_chat_row(chat, who, label, event->id);
+            set(chat->play_gif, MUIA_ShowMe, TRUE);
+        }
+        break;
+    case AOS_EVENT_GIF_READY:
+        show_gif(event->gif_data, event->gif_size);
         break;
     case AOS_EVENT_MESSAGE_STATE:
         printf("aos-phone: message %d to %s: %s\n", event->id, event->peer, msg_state_name(event->state));
@@ -1570,6 +2102,17 @@ SDISPATCHER(phone_dispatcher) {
     case MUIM_Phone_Hangup: return do_hangup();
     case MUIM_Phone_OpenChat: return do_open_chat();
     case MUIM_Phone_SendChat: return do_send_chat((int)pmsg->arg1);
+    case MUIM_Phone_OpenEmoji: return open_emoji((int)pmsg->arg1);
+    case MUIM_Phone_CloseEmoji: return close_emoji();
+    case MUIM_Phone_InsertEmoji: return insert_emoji((size_t)pmsg->arg1);
+    case MUIM_Phone_CloseChat: return close_chat((int)pmsg->arg1);
+    case MUIM_Phone_OpenContacts: return open_contacts();
+    case MUIM_Phone_PickContact: return pick_contact();
+    case MUIM_Phone_NewContact: return new_contact();
+    case MUIM_Phone_SaveContact: return save_contact();
+    case MUIM_Phone_RemoveContact: return remove_contact();
+    case MUIM_Phone_UseContact: return use_contact();
+    case MUIM_Phone_PlayGif: return play_gif((int)pmsg->arg1);
     case MUIM_Phone_ShowCall: return do_show_call();
     case MUIM_Phone_Rexx: return do_rexx((int)pmsg->arg1, (IPTR *)pmsg->arg2);
     case MUIM_Phone_Video: return do_video();
@@ -1589,6 +2132,7 @@ SDISPATCHER(phone_dispatcher) {
 static Object *create_windows(void) {
     Object *account_button, *settings_button, *call_button, *chat_button, *register_button, *unregister_button;
     Object *new_account_button, *remove_account_button, *use_account_button;
+    Object *contacts_button;
 
     /* clang-format off */
     gui.main_win = WindowObject,
@@ -1613,6 +2157,7 @@ static Object *create_windows(void) {
                 End,
                 Child, call_button = SimpleButton("_Call"),
                 Child, chat_button = SimpleButton("C_hat"),
+                Child, contacts_button = SimpleButton("C_ontacts..."),
             End,
             Child, VGroup, GroupFrameT("Calls"),
                 Child, gui.calls_view = ListviewObject,
@@ -1800,6 +2345,7 @@ static Object *create_windows(void) {
     DoMethod(call_button, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_Call);
     DoMethod(gui.address_str, MUIM_Notify, MUIA_String_Acknowledge, MUIV_EveryTime, app, 1, MUIM_Phone_Call);
     DoMethod(chat_button, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_OpenChat);
+    DoMethod(contacts_button, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_OpenContacts);
     DoMethod(gui.answer_button, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_Answer);
     DoMethod(gui.call_answer_button, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_Answer);
     DoMethod(gui.hangup_button, MUIM_Notify, MUIA_Pressed, FALSE, app, 1, MUIM_Phone_Hangup);
@@ -1816,7 +2362,7 @@ static Object *create_windows(void) {
     set(unregister_button, MUIA_ShortHelp, (IPTR) "Stops registering the account; it stays saved.");
     set(settings_button, MUIA_ShortHelp, (IPTR) "Sound, encryption, video and network.");
 
-    Object *cycle[] = {account_button, settings_button, call_button, chat_button, gui.answer_button, gui.hangup_button,
+    Object *cycle[] = {account_button, settings_button, call_button, chat_button, contacts_button, gui.answer_button, gui.hangup_button,
                        register_button, unregister_button, new_account_button, use_account_button,
                        remove_account_button, gui.error_ok, gui.call_answer_button, gui.call_video_button,
                        gui.call_hangup_button};
@@ -1831,7 +2377,8 @@ static void video_notify(void *context) {
     Signal(gui.task, 1UL << gui.video_signal);
 }
 
-int aos_gui_create(void) {
+int aos_gui_create(const char *data_dir) {
+    gui.contacts.data_dir = data_dir;
     gui.task = FindTask(NULL);
     gui.signal = AllocSignal(-1);
     gui.video_signal = AllocSignal(-1);
@@ -1842,9 +2389,12 @@ int aos_gui_create(void) {
     gui.phone_class = MUI_CreateCustomClass(NULL, AOS_SUPERCLASS(MUIC_Application), NULL, sizeof(IPTR), ENTRY(phone_dispatcher));
     gui.video_class = aos_video_class_create();
     gui.lamp_class = aos_lamp_class_create();
+    gui.chat_list_class = MUI_CreateCustomClass(NULL, AOS_SUPERCLASS(MUIC_List), NULL, sizeof(struct chat_list_data),
+                                                ENTRY(chat_list_dispatcher));
+    gui.gif_class = aos_gif_class_create();
     gui.surface = aos_video_surface_create(video_notify, NULL);
     if (gui.phone_class == NULL || gui.video_class == NULL || gui.lamp_class == NULL || gui.surface == NULL ||
-        create_windows() == NULL) {
+        gui.chat_list_class == NULL || gui.gif_class == NULL || create_windows() == NULL) {
         aos_gui_dispose();
         return -1;
     }
@@ -1902,6 +2452,8 @@ void aos_gui_dispose(void) {
         }
         MUI_DisposeObject(gui.app);
         gui.app = NULL;
+        gui.contacts.win = NULL;
+        gui.gif_win = NULL;
         aos_settings_window_forget(); /* gone with the application */
     } else {
         /* Windows that never joined an application. */
@@ -1924,6 +2476,14 @@ void aos_gui_dispose(void) {
     if (gui.phone_class != NULL) {
         MUI_DeleteCustomClass(gui.phone_class);
         gui.phone_class = NULL;
+    }
+    if (gui.chat_list_class != NULL) {
+        MUI_DeleteCustomClass(gui.chat_list_class);
+        gui.chat_list_class = NULL;
+    }
+    if (gui.gif_class != NULL) {
+        MUI_DeleteCustomClass(gui.gif_class);
+        gui.gif_class = NULL;
     }
     /* The objects of the class are gone with the windows. */
     aos_video_class_delete(gui.video_class);
