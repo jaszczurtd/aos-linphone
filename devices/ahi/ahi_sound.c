@@ -28,10 +28,11 @@
 #include <string.h>
 #include <time.h>
 
-#define BLOCK_MS      40          /* length of one CMD_WRITE */
-#define READ_MS       20          /* length of one portion of captured sound */
-#define MAX_QUEUED_MS 300         /* older samples are dropped beyond this */
-#define WRITER_STACK  (64 * 1024) /* bytes of stack of a writer or reader thread */
+#define PLAYBACK_BLOCK_MS 40          /* length of one CMD_WRITE for tones and other playback */
+#define VOICE_BLOCK_MS    20          /* shorter blocks reduce the playback delay in calls */
+#define READ_MS           20          /* length of one portion of captured sound */
+#define MAX_QUEUED_MS     300         /* older samples are dropped beyond this */
+#define WRITER_STACK      (64 * 1024) /* bytes of stack of a writer or reader thread */
 
 struct ahi_out {
     pthread_mutex_t lock; /* guards queue, rate, nchannels, stop, dropped and played */
@@ -48,6 +49,7 @@ struct ahi_out {
     struct Task *task; /* the writer thread, which ahi_write_postprocess() wakes */
     pthread_t thread;
     ULONG unit;
+    int block_ms; /* set when the filter is created */
 };
 
 /* Bytes of MAX_QUEUED_MS of sound, in whole sample frames: dropping a
@@ -91,9 +93,9 @@ static int wait_request(struct ahi_out *out, struct AHIRequest *req, ULONG port_
     }
 }
 
-/* Plays the queue in blocks of BLOCK_MS on two requests, each linked to the
-   one before, so the device plays them back to back; a block the queue
-   cannot fill is completed with silence. */
+/* Plays the queue on two requests, each linked to the one before, so the
+   device plays them back to back. If the queue cannot fill a block, the
+   writer sends silence. */
 static void *writer_main(void *arg) {
     struct ahi_out *out = arg;
     struct MsgPort *port = CreateMsgPort();
@@ -104,7 +106,8 @@ static void *writer_main(void *arg) {
     pthread_mutex_lock(&out->lock);
     int rate = out->rate, nchannels = out->nchannels;
     pthread_mutex_unlock(&out->lock);
-    ULONG block = (ULONG)(rate * BLOCK_MS / 1000) * 2 * (ULONG)nchannels;
+    const int block_ms = out->block_ms;
+    ULONG block = (ULONG)(rate * block_ms / 1000) * 2 * (ULONG)nchannels;
 
     if (port != NULL) {
         req[0] = (struct AHIRequest *)CreateIORequest(port, sizeof(struct AHIRequest));
@@ -122,7 +125,8 @@ static void *writer_main(void *arg) {
         ms_error("AosAhiWrite: cannot open %s unit %lu", AHINAME, (unsigned long)out->unit);
     } else {
         CopyMem(req[0], req[1], sizeof(struct AHIRequest));
-        ms_message("AosAhiWrite: unit %lu playing at %d Hz, %d channel(s)", (unsigned long)out->unit, rate, nchannels);
+        ms_message("AosAhiWrite: unit %lu playing at %d Hz, %d channel(s), %d ms blocks", (unsigned long)out->unit,
+                   rate, nchannels, block_ms);
         pthread_mutex_lock(&out->lock);
         out->task = FindTask(NULL);
         pthread_mutex_unlock(&out->lock);
@@ -183,7 +187,7 @@ static void *writer_main(void *arg) {
                 if (last_done.tv_sec != 0) {
                     long ms = (long)(done.tv_sec - last_done.tv_sec) * 1000 +
                               (done.tv_nsec - last_done.tv_nsec) / 1000000;
-                    if (ms > BLOCK_MS + BLOCK_MS / 4) {
+                    if (ms > block_ms + block_ms / 4) {
                         ++late;
                     }
                     if (ms > longest) {
@@ -206,7 +210,7 @@ static void *writer_main(void *arg) {
         pthread_mutex_unlock(&out->lock);
         ms_message("AosAhiWrite: %lu blocks of %d ms, %lu silent at the start, %lu gaps, %lu ms dropped, %lu late "
                    "(longest %ld ms)",
-                   blocks, BLOCK_MS, filling, gaps, (unsigned long)(dropped * 1000 / ((size_t)rate * 2 * (size_t)nchannels)),
+                   blocks, block_ms, filling, gaps, (unsigned long)(dropped * 1000 / ((size_t)rate * 2 * (size_t)nchannels)),
                    late, longest);
     }
 
@@ -237,6 +241,7 @@ static void ahi_write_init(MSFilter *f) {
     out->rate = 8000;
     out->nchannels = 1;
     out->unit = AHI_DEFAULT_UNIT;
+    out->block_ms = PLAYBACK_BLOCK_MS;
     out->sync = ms_ticker_synchronizer_new();
     f->data = out;
 }
@@ -600,7 +605,11 @@ static MSFilter *ahi_create_writer(MSSndCard *card) {
     const struct ahi_card *c = card->data;
     MSFilter *f = ms_factory_create_filter_from_desc(ms_snd_card_get_factory(card), &ahi_write_desc);
     if (f != NULL) {
-        ((struct ahi_out *)f->data)->unit = c->unit;
+        struct ahi_out *out = f->data;
+        out->unit = c->unit;
+        if (ms_snd_card_get_stream_type(card) == MS_SND_CARD_STREAM_VOICE) {
+            out->block_ms = VOICE_BLOCK_MS;
+        }
     }
     return f;
 }
