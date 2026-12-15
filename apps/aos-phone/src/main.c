@@ -55,6 +55,7 @@
  */
 #include "core.h"
 #include "gui.h"
+#include "localization.h"
 #include "text.h"
 
 #include "aos/net.h"
@@ -192,7 +193,8 @@ static int fail(const char *message) {
     if (WBenchMsg != NULL) {
         /* Through APTR: the AROS headers take CONST_STRPTR and RAWARG, the
            MorphOS ones UBYTE * and APTR. */
-        struct EasyStruct request = {sizeof(struct EasyStruct), 0, (APTR) "aos-phone", (APTR) "%s", (APTR) "OK"};
+        struct EasyStruct request = {sizeof(struct EasyStruct), 0, (APTR) "aos-phone", (APTR) "%s",
+                                     (APTR)aos_label(MSG_OK)};
         IPTR args[1] = {(IPTR)message};
         EasyRequestArgs(NULL, &request, NULL, (APTR)args);
     }
@@ -222,13 +224,31 @@ static void path_tool_type(const STRPTR *types, const char *name, char *dst, siz
     }
 }
 
-/* Takes the settings and DEBUG from the tool types of the icon the program
-   was started from. */
-static void read_tool_types(struct settings *settings) {
-    struct WBArg *arg = &WBenchMsg->sm_ArgList[0];
-    BPTR old_dir = CurrentDir(arg->wa_Lock);
-    struct DiskObject *icon = GetDiskObject((STRPTR)arg->wa_Name);
+/* Loads the program's icon from its own directory, including Shell starts
+   from another directory. */
+static struct DiskObject *load_program_icon(void) {
+    char program_name[256];
+    STRPTR name;
+    BPTR directory;
+    if (WBenchMsg != NULL) {
+        const struct WBArg *arg = &WBenchMsg->sm_ArgList[0];
+        name = (STRPTR)arg->wa_Name;
+        directory = arg->wa_Lock;
+    } else {
+        if (!GetProgramName((STRPTR)program_name, sizeof(program_name))) {
+            return NULL;
+        }
+        name = FilePart((CONST_STRPTR)program_name);
+        directory = GetProgramDir();
+    }
+    BPTR old_dir = CurrentDir(directory);
+    struct DiskObject *icon = GetDiskObject(name);
     CurrentDir(old_dir);
+    return icon;
+}
+
+/* Takes the settings and DEBUG from the Workbench icon. */
+static void read_tool_types(struct settings *settings, const struct DiskObject *icon) {
     if (icon == NULL) {
         return;
     }
@@ -263,21 +283,20 @@ static void read_tool_types(struct settings *settings) {
         settings->mic_unit_override = 1;
     }
     path_tool_type(types, "STUN", settings->stun, sizeof(settings->stun));
-    FreeDiskObject(icon);
 }
 
 /* Sets up the sources of TESTVIDEO and TESTSOUND. Returns NULL, or what is
    wrong, in message. */
 static const char *setup_test_files(struct settings *settings, char *message, size_t size) {
     if (settings->sip_port_override && (settings->sip_port < 0 || settings->sip_port > 65535)) {
-        return "PORT must be from 1 to 65535, or 0 for a random free port";
+        return aos_label(MSG_PORT_ARGUMENT_INVALID);
     }
     if (settings->test_video[0] != '\0') {
         int width = DEFAULT_TEST_WIDTH, height = DEFAULT_TEST_HEIGHT;
         char rest;
         if (settings->test_video_size[0] != '\0' &&
             sscanf(settings->test_video_size, "%dx%d%c", &width, &height, &rest) != 2) {
-            return "TESTVIDEOSIZE must be <width>x<height>, e.g. 320x240";
+            return aos_label(MSG_VIDEO_SIZE_INVALID);
         }
         const char *error = aos_file_video_init(&test_video, settings->test_video, width, height,
                                                 (float)settings->test_video_fps);
@@ -303,7 +322,7 @@ static const char *setup_test_files(struct settings *settings, char *message, si
         return NULL;
     }
     if (settings->mic_unit_override && (settings->mic_unit < 0 || settings->mic_unit >= AOS_AHI_UNITS)) {
-        return "MICUNIT must be an AHI unit from 0 to 3";
+        return aos_label(MSG_MICUNIT_INVALID);
     }
     for (int unit = 0; unit < AOS_AHI_UNITS; ++unit) {
         aos_ahi_source_init(&microphones[unit], (unsigned long)unit);
@@ -312,8 +331,7 @@ static const char *setup_test_files(struct settings *settings, char *message, si
     return NULL;
 }
 
-int main(int argc, char **argv) {
-    (void)argv;
+static int run_phone(int argc, struct DiskObject *icon, int text_status) {
     struct settings settings = {
         .data_dir = DEFAULT_DATA_DIR,
         .test_video_fps = DEFAULT_TEST_FPS,
@@ -325,7 +343,7 @@ int main(int argc, char **argv) {
             return 20;
         }
     } else {
-        read_tool_types(&settings);
+        read_tool_types(&settings, icon);
         if (!settings.debug) {
             /* Nothing reaches the console, so it never opens. */
             freopen("NIL:", "w", stdout);
@@ -339,14 +357,13 @@ int main(int argc, char **argv) {
         return fail(test_error);
     }
     if (aos_net_status() != 0) {
-        return fail("no network: bsdsocket.library is not available");
+        return fail(aos_label(MSG_NO_NETWORK));
     }
-    if (aos_text_init() != 0) {
+    if (text_status != 0) {
         fprintf(stderr, "aos-phone: no converter for the system code page; using ASCII and Unicode spellings in chat\n");
     }
-    if (aos_gui_create(settings.data_dir) != 0) {
-        aos_text_cleanup();
-        return fail("cannot create the interface");
+    if (aos_gui_create(settings.data_dir, icon) != 0) {
+        return fail(aos_label(MSG_NO_INTERFACE));
     }
     struct aos_core_config config = {
         .data_dir = settings.data_dir,
@@ -367,8 +384,7 @@ int main(int argc, char **argv) {
     };
     if (aos_core_start(&config) != 0) {
         aos_gui_dispose();
-        aos_text_cleanup();
-        return fail("cannot start the core thread");
+        return fail(aos_label(MSG_NO_CORE_THREAD));
     }
     printf("aos-phone: running, data in %s\n", settings.data_dir);
 
@@ -377,6 +393,19 @@ int main(int argc, char **argv) {
     printf("aos-phone: stopping\n");
     aos_core_stop();
     aos_gui_dispose();
-    aos_text_cleanup();
     return 0;
+}
+
+int main(int argc, char **argv) {
+    (void)argv;
+    struct DiskObject *icon = load_program_icon();
+    int text_status = aos_text_init();
+    aos_localization_open();
+    int result = run_phone(argc, icon, text_status);
+    aos_localization_close();
+    aos_text_cleanup();
+    if (icon != NULL) {
+        FreeDiskObject(icon);
+    }
+    return result;
 }

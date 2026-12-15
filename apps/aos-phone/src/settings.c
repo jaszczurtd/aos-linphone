@@ -5,6 +5,7 @@
  * cards name the audio mode the AHI preferences give their unit.
  */
 #include "settings.h"
+#include "localization.h"
 #include "mui_compat.h"
 #include "text.h"
 
@@ -36,8 +37,8 @@ enum list { LIST_PLAYBACK,
 
 static const char *const ahi_prefs_programs[] = {"SYS:Prefs/AHI", "MOSSYS:Prefs/AHI"};
 
-static const char *register_titles[] = {"Sound", "Calls", "Video", "Network", NULL};
-static const char *encryption_entries[] = {"None", "SRTP", NULL};
+static const char *register_titles[5];
+static const char *encryption_entries[3];
 
 static struct {
     Object *app;
@@ -79,9 +80,9 @@ static void sound_label(const struct aos_core_sound_device *d, char *out, size_t
     } else {
         struct aos_ahi_unit_info info;
         if (aos_ahi_unit_info((unsigned)unit, &info) != 0) {
-            snprintf(text, sizeof(text), "Unit %d", unit);
+            snprintf(text, sizeof(text), aos_message(MSG_AHI_UNIT), unit);
         } else {
-            snprintf(text, sizeof(text), "Unit %d: %s", unit, info.mode);
+            snprintf(text, sizeof(text), aos_message(MSG_AHI_UNIT_MODE), unit, info.mode);
         }
     }
     to_display(text, out, size);
@@ -113,7 +114,7 @@ static int fill_list(enum list list, const char *current) {
         w.entries[list][i] = w.labels[list][i];
     }
     if (n == 0) {
-        snprintf(w.labels[list][0], LABEL_MAX, "none");
+        snprintf(w.labels[list][0], LABEL_MAX, "%s", aos_label(MSG_DEVICE_NONE));
         w.entries[list][0] = w.labels[list][0];
         w.ids[list][0] = NULL;
     }
@@ -175,30 +176,36 @@ Object *aos_settings_window_create(const struct aos_settings_actions *actions, c
     w.base = *s;
     w.devices = *d;
     to_display(s->stun_server, w.stun_text, sizeof(w.stun_text));
+    register_titles[0] = aos_label(MSG_SOUND_TAB);
+    register_titles[1] = aos_label(MSG_CALLS);
+    register_titles[2] = aos_label(MSG_VIDEO_TAB);
+    register_titles[3] = aos_label(MSG_NETWORK_TAB);
+    encryption_entries[0] = aos_label(MSG_ENCRYPTION_NONE);
+    encryption_entries[1] = "SRTP";
     Object *ahi_button, *save_button, *cancel_button;
 
     /* clang-format off */
     Object *win = WindowObject,
-        MUIA_Window_Title, (IPTR)"aos-phone: settings",
+        MUIA_Window_Title, (IPTR)aos_label(MSG_SETTINGS_TITLE),
         MUIA_Window_ID, MAKE_ID('A', 'P', 'S', 'T'),
         WindowContents, VGroup,
             Child, RegisterGroup((IPTR)register_titles),
                 MUIA_CycleChain, 1,
                 Child, VGroup,
                     Child, ColGroup(2),
-                        Child, Label2("Speaker:"),
+                        Child, Label2(aos_label(MSG_SPEAKER_LABEL)),
                         Child, w.cycles[LIST_PLAYBACK] = cycle(LIST_PLAYBACK, s->playback),
-                        Child, Label2("Ring tone:"),
+                        Child, Label2(aos_label(MSG_RINGTONE_LABEL)),
                         Child, w.cycles[LIST_RINGER] = cycle(LIST_RINGER, s->ringer),
-                        Child, Label2("Microphone:"),
+                        Child, Label2(aos_label(MSG_MICROPHONE_LABEL)),
                         Child, w.cycles[LIST_CAPTURE] = cycle(LIST_CAPTURE, s->capture),
-                        Child, Label2("Microphone gain:"),
+                        Child, Label2(aos_label(MSG_MICROPHONE_GAIN)),
                         Child, w.mic_gain = gain_slider(s->mic_gain_db,
-                            "Added to the sound of the microphone, in calls running too."),
-                        Child, Label2("Speaker gain:"),
+                            aos_label(MSG_MICROPHONE_GAIN_HELP)),
+                        Child, Label2(aos_label(MSG_SPEAKER_GAIN)),
                         Child, w.playback_gain = gain_slider(s->playback_gain_db,
-                            "Added to the sound calls play, in calls running too."),
-                        Child, Label1("Echo cancellation:"),
+                            aos_label(MSG_SPEAKER_GAIN_HELP)),
+                        Child, Label1(aos_label(MSG_ECHO_CANCELLATION)),
                         Child, HGroup,
                             Child, w.echo = checkmark(s->echo_cancellation),
                             Child, HSpace(0),
@@ -206,68 +213,62 @@ Object *aos_settings_window_create(const struct aos_settings_actions *actions, c
                     End,
                     Child, HGroup,
                         Child, TextObject,
-                            MUIA_Text_Contents, (IPTR)"The AHI preferences set the mode and\n"
-                                                      "input of each unit.",
+                            MUIA_Text_Contents, (IPTR)aos_label(MSG_AHI_PREFERENCES_HELP),
                         End,
                         Child, HSpace(0),
-                        Child, ahi_button = SimpleButton("_AHI preferences..."),
+                        Child, ahi_button = SimpleButton(aos_label(MSG_AHI_PREFERENCES_BUTTON)),
                     End,
                 End,
                 Child, VGroup,
                     Child, ColGroup(2),
-                        Child, Label2("Media encryption:"),
+                        Child, Label2(aos_label(MSG_MEDIA_ENCRYPTION)),
                         Child, w.encryption = MUI_NewObject(MUIC_Cycle,
                             MUIA_Cycle_Entries, (IPTR)encryption_entries,
                             MUIA_Cycle_Active, s->encryption == AOS_ENCRYPTION_SRTP ? 1 : 0,
                             MUIA_CycleChain, 1, TAG_DONE),
-                        Child, Label1("Require encryption:"),
+                        Child, Label1(aos_label(MSG_REQUIRE_ENCRYPTION)),
                         Child, HGroup,
                             Child, w.mandatory = checkmark(s->encryption_mandatory),
                             Child, HSpace(0),
                         End,
                     End,
                     Child, TextObject,
-                        MUIA_Text_Contents, (IPTR)"SRTP without requiring it reaches the Linphone\n"
-                                                  "apps, which refuse calls without encryption,\n"
-                                                  "and still calls phones without SRTP.",
+                        MUIA_Text_Contents, (IPTR)aos_label(MSG_SRTP_HELP),
                     End,
                     Child, VSpace(0),
                 End,
                 Child, VGroup,
                     Child, ColGroup(2),
-                        Child, Label2("Camera:"),
+                        Child, Label2(aos_label(MSG_CAMERA_LABEL)),
                         Child, w.cycles[LIST_CAMERA] = cycle(LIST_CAMERA, s->camera),
-                        Child, Label1("Start calls with video:"),
+                        Child, Label1(aos_label(MSG_START_VIDEO)),
                         Child, HGroup,
                             Child, w.send_video = checkmark(s->send_video),
                             Child, HSpace(0),
                         End,
-                        Child, Label2("Received video limit:"),
+                        Child, Label2(aos_label(MSG_VIDEO_LIMIT)),
                         Child, HGroup,
                             Child, w.download = number_string(w.download_text, sizeof(w.download_text),
                                 s->download_kbit,
-                                "The bandwidth this phone announces, from which\n"
-                                "the other side picks the size of its picture."),
-                            Child, Label2("kbit/s; 0: no limit"),
+                                aos_label(MSG_VIDEO_LIMIT_HELP)),
+                            Child, Label2(aos_label(MSG_VIDEO_LIMIT_UNIT)),
                         End,
                     End,
                     Child, VSpace(0),
                 End,
                 Child, VGroup,
                     Child, ColGroup(2),
-                        Child, Label2("SIP port (UDP):"),
+                        Child, Label2(aos_label(MSG_SIP_PORT_LABEL)),
                         Child, HGroup,
                             Child, w.port = number_string(w.port_text, sizeof(w.port_text), s->sip_port,
-                                "A fixed port helps when others call this\n"
-                                "computer by its IP address."),
-                            Child, Label2("0: a random free port"),
+                                aos_label(MSG_SIP_PORT_HELP)),
+                            Child, Label2(aos_label(MSG_SIP_PORT_RANDOM)),
                         End,
-                        Child, Label2("STUN server:"),
+                        Child, Label2(aos_label(MSG_STUN_SERVER)),
                         Child, w.stun = StringObject, StringFrame,
                             MUIA_String_MaxLen, AOS_CORE_ADDR_MAX, MUIA_String_Contents, (IPTR)w.stun_text,
                             MUIA_CycleChain, 1,
-                            MUIA_ShortHelp, (IPTR)"e.g. stun.linphone.org: calls then use ICE,\n"
-                                                  "which helps through NAT. Empty: no ICE.",
+                            MUIA_ShortHelp, (IPTR)aos_label(MSG_STUN_HELP),
                         End,
                     End,
                     Child, VSpace(0),
@@ -275,13 +276,12 @@ Object *aos_settings_window_create(const struct aos_settings_actions *actions, c
             End,
             Child, TextObject,
                 MUIA_ShowMe, s->locked != 0,
-                MUIA_Text_Contents, (IPTR)"Greyed settings come from tool types or\n"
-                                          "arguments of this start; they are not saved.",
+                MUIA_Text_Contents, (IPTR)aos_label(MSG_LOCKED_HELP),
             End,
             Child, HGroup,
-                Child, save_button = SimpleButton("_Save"),
+                Child, save_button = SimpleButton(aos_label(MSG_SAVE_BUTTON)),
                 Child, HSpace(0),
-                Child, cancel_button = SimpleButton("_Cancel"),
+                Child, cancel_button = SimpleButton(aos_label(MSG_CANCEL_BUTTON)),
             End,
         End,
     End;
@@ -289,16 +289,15 @@ Object *aos_settings_window_create(const struct aos_settings_actions *actions, c
     if (win == NULL) {
         return NULL;
     }
-    lock(w.cycles[LIST_CAPTURE], s->locked & AOS_LOCK_CAPTURE, "Fixed by MICUNIT or TESTSOUND for this start.");
-    lock(w.echo, s->locked & AOS_LOCK_ECHO, "Fixed by TESTSOUND for this start.");
-    lock(w.cycles[LIST_CAMERA], s->locked & AOS_LOCK_CAMERA, "Fixed by CAMERA or TESTVIDEO for this start.");
-    lock(w.port, s->locked & AOS_LOCK_PORT, "Fixed by PORT for this start.");
-    lock(w.stun, s->locked & AOS_LOCK_STUN, "Fixed by STUN for this start.");
+    lock(w.cycles[LIST_CAPTURE], s->locked & AOS_LOCK_CAPTURE, aos_label(MSG_CAPTURE_LOCKED));
+    lock(w.echo, s->locked & AOS_LOCK_ECHO, aos_label(MSG_ECHO_LOCKED));
+    lock(w.cycles[LIST_CAMERA], s->locked & AOS_LOCK_CAMERA, aos_label(MSG_CAMERA_LOCKED));
+    lock(w.port, s->locked & AOS_LOCK_PORT, aos_label(MSG_PORT_LOCKED));
+    lock(w.stun, s->locked & AOS_LOCK_STUN, aos_label(MSG_STUN_LOCKED));
     set(ahi_button, MUIA_CycleChain, 1);
     set(save_button, MUIA_CycleChain, 1);
     set(cancel_button, MUIA_CycleChain, 1);
-    set(save_button, MUIA_ShortHelp, (IPTR) "Saves the settings. A new camera takes\n"
-                                            "effect when all current calls have ended.");
+    set(save_button, MUIA_ShortHelp, (IPTR)aos_label(MSG_SAVE_SETTINGS_HELP));
 
     DoMethod(w.app, OM_ADDMEMBER, (IPTR)win);
     DoMethod(save_button, MUIM_Notify, MUIA_Pressed, FALSE, w.app, 1, actions->save_method);
@@ -342,7 +341,7 @@ const char *aos_settings_window_read(struct aos_core_settings *base, struct aos_
     *base = w.base;
     *out = w.base;
     if (w.win == NULL) {
-        return "the settings window is gone";
+        return aos_message(MSG_SETTINGS_WINDOW_GONE);
     }
     copy_id(out->playback, sizeof(out->playback), chosen(LIST_PLAYBACK));
     copy_id(out->ringer, sizeof(out->ringer), chosen(LIST_RINGER));
@@ -357,7 +356,7 @@ const char *aos_settings_window_read(struct aos_core_settings *base, struct aos_
     out->encryption = attribute(w.encryption, MUIA_Cycle_Active) == 1 ? AOS_ENCRYPTION_SRTP : AOS_ENCRYPTION_NONE;
     out->encryption_mandatory = attribute(w.mandatory, MUIA_Selected) != 0;
     if (out->encryption_mandatory && out->encryption == AOS_ENCRYPTION_NONE) {
-        return "Select SRTP before requiring encryption.";
+        return aos_message(MSG_SRTP_REQUIRED);
     }
     if (!(w.base.locked & AOS_LOCK_CAMERA)) {
         copy_id(out->camera, sizeof(out->camera), chosen(LIST_CAMERA));
@@ -365,13 +364,13 @@ const char *aos_settings_window_read(struct aos_core_settings *base, struct aos_
     out->send_video = attribute(w.send_video, MUIA_Selected) != 0;
     long download = string_number(w.download, AOS_CORE_MAX_DOWNLOAD_KBIT);
     if (download < 0) {
-        return "Enter the received video limit in kbit/s,\nor 0 for no limit.";
+        return aos_message(MSG_VIDEO_LIMIT_INVALID);
     }
     out->download_kbit = (int)download;
     if (!(w.base.locked & AOS_LOCK_PORT)) {
         long port = string_number(w.port, 65535);
         if (port < 0) {
-            return "Enter a SIP port from 1 to 65535,\nor 0 for a random free port.";
+            return aos_message(MSG_SIP_PORT_INVALID);
         }
         out->sip_port = (int)port;
     }
@@ -389,7 +388,7 @@ const char *aos_settings_window_read(struct aos_core_settings *base, struct aos_
             start[--len] = '\0';
         }
         if (strchr(start, ' ') != NULL) {
-            return "The STUN server must not contain blanks.";
+            return aos_message(MSG_STUN_HAS_BLANKS);
         }
         snprintf(out->stun_server, sizeof(out->stun_server), "%s", start);
     }

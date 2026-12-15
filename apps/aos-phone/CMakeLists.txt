@@ -61,13 +61,13 @@ add_library(aos_nsgif STATIC ${aos_nsgif_SOURCE_DIR}/src/gif.c ${aos_nsgif_SOURC
 target_include_directories(aos_nsgif PUBLIC ${aos_nsgif_SOURCE_DIR}/include)
 
 add_executable(aos-phone src/main.c src/gui.c src/contacts.c src/gif_player.c src/lamp.c src/settings.c
-                         src/settings_text.c src/text.c src/video.c)
+                         src/settings_text.c src/text.c src/video.c src/localization.c)
 target_compile_options(aos-phone PRIVATE ${AOS_PHONE_WARNINGS})
 target_compile_definitions(aos-phone PRIVATE ${AOS_VERSION_DEFINES})
 # The stub libraries of the system calls: AROS links them, while on
 # MorphOS the calls are inline and libauto opens the libraries.
 if(CMAKE_SYSTEM_NAME STREQUAL "AROS")
-    set(AOS_GUI_SYSTEM_LIBS mui icon cybergraphics)
+    set(AOS_GUI_SYSTEM_LIBS mui icon cybergraphics commodities)
     set(AOS_REXX_SYSTEM_LIBS rexxsyslib)
 endif()
 target_link_libraries(aos-phone PRIVATE aos_phone_core aos_devices aos_nsgif ${AOS_GUI_SYSTEM_LIBS})
@@ -76,6 +76,8 @@ target_include_directories(aos-phone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sdi)
 # liblinphone is C++: link with g++ so that libstdc++ comes along.
 set_target_properties(aos-phone PROPERTIES LINKER_LANGUAGE CXX)
 target_link_options(aos-phone PRIVATE "LINKER:--wrap=belle_sip_stack_create_http_provider_with_transports")
+
+add_subdirectory(catalogs)
 
 # Keep the graphics next to a program launched directly from the build.
 add_custom_target(aos-phone-emoji

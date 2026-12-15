@@ -215,6 +215,16 @@ Linphone apps on linphone.org accounts take only encrypted calls and
 refuse others with "Not acceptable here"; a phone without SRTP answers the
 same way, and the call then goes out again without encryption.
 
+## Interface language
+
+Choose your preferred languages in the system's Locale preferences and
+restart aos-phone. The interface uses English, Polish or German. Keep the
+`Catalogs/` drawer next to the executable if you copy the program from an
+archive. English is built in and supplies strings missing from a catalog.
+Choose a system character set that includes your language's accents.
+ARexx commands and their machine-readable results use the same English
+values across languages.
+
 ## Settings
 
 **Settings...** opens a window with four pages. It shows the devices and
@@ -320,6 +330,15 @@ For MorphOS: `-C sdk/morphos-sdk.cmake`,
 `-DCMAKE_TOOLCHAIN_FILE=<repo>/cmake/morphos-ppc.cmake` and
 `-DMORPHOS_TOOLCHAIN_DIR=<toolchain>`.
 
+The build compiles `Catalogs/<language>/aos-phone.catalog` with FlexCat.
+Use `-DAOS_FLEXCAT=<path>` for an existing host FlexCat. If CMake finds
+none, it builds the pinned version with the host compiler and GNU Make.
+To add a language, add a UTF-8 `.ct` file in `catalogs/` and use its
+native name, such as `polski` or `deutsch`, as the file stem. Keep existing message IDs
+in `aos-phone.cd` and preserve format arguments in translations. An
+underscore marks a button shortcut. For the Video toggle, put it at the
+start of the label.
+
 `-DAOS_MESSAGE_EXPIRES_SECONDS=<seconds>` sets how long `sip.linphone.org`
 can keep the account's SIP contact for messages when the phone closes.
 The default is 86400 seconds (24 hours). Use `0` to skip adding the default.
@@ -355,6 +374,7 @@ tests on AROS.
 | `src/gif_player.c`, `src/gif_player.h` | the GIF animation window |
 | `src/settings_text.c`, `src/settings_text.h` | the settings as text for `SETTINGS`, `SET` and `DEVICES` |
 | `src/text.c`, `src/text.h` | conversion between UTF-8 and the system code page, including emoji spellings in chat |
+| `src/localization.c`, `catalogs/` | locale.library lookup, English defaults and translation sources |
 | `src/video.c`, `src/video.h` | the Zune area that draws one picture of a call |
 | `src/lamp.c`, `src/lamp.h` | the Zune area that draws the account lamp |
 | `src/main.c` | arguments, tool types, test files and start-up |

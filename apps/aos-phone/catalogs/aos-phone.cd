@@ -1,0 +1,518 @@
+; Keep existing message IDs when inserting or moving entries.
+## language english
+;
+MSG_NO_ACCOUNT (0//)
+no account
+;
+MSG_NO_CALL (1//)
+no call
+;
+MSG_ACCOUNT (2//)
+Account
+;
+MSG_ACCOUNTS (3//)
+Accounts
+;
+MSG_ADDRESS (4//)
+Address
+;
+MSG_ADDRESS_LABEL (5//)
+Address:
+;
+MSG_CALLS (6//)
+Calls
+;
+MSG_ACCOUNT_BUTTON (7//)
+_Account...
+;
+MSG_SETTINGS_BUTTON (8//)
+_Settings...
+;
+MSG_CALL_BUTTON (9//)
+_Call
+;
+MSG_CHAT_BUTTON (10//)
+C_hat
+;
+MSG_CONTACTS_BUTTON (11//)
+C_ontacts...
+;
+MSG_ANSWER_BUTTON_MAIN (12//)
+A_nswer
+;
+MSG_ANSWER_BUTTON (13//)
+_Answer
+;
+MSG_HANGUP_BUTTON_MAIN (14//)
+Hang _up
+;
+MSG_HANGUP_BUTTON (15//)
+_Hang up
+;
+MSG_VIDEO_BUTTON (16//)
+_Video
+;
+MSG_ACCOUNT_TITLE (17//)
+aos-phone: account
+;
+MSG_CALL_TITLE (18//)
+aos-phone: call
+;
+MSG_NEW_BUTTON (19//)
+_New
+;
+MSG_DEFAULT_ACCOUNT_BUTTON (20//)
+Use for _calls
+;
+MSG_REMOVE_ACCOUNT_BUTTON (21//)
+Re_move...
+;
+MSG_SERVER_LABEL (22//)
+Server:
+;
+MSG_IDENTITY_LABEL (23//)
+Identity:
+;
+MSG_PASSWORD_LABEL (24//)
+Password:
+;
+MSG_SERVER_HELP (25//)
+The SIP server of the account,\ne.g. sip.linphone.org or 10.8.0.1:5060.
+;
+MSG_IDENTITY_HELP (26//)
+The user name of the account; the domain\ncomes from the server, as shown on the right.\nAn account in another domain: user@domain.
+;
+MSG_DOMAIN_HELP (27//)
+The domain the identity gets from the server.
+;
+MSG_PASSWORD_HELP (28//)
+The password of the account. Left empty,\nan account registered again keeps the saved one.
+;
+MSG_REGISTER_BUTTON (29//)
+_Register
+;
+MSG_UNREGISTER_BUTTON (30//)
+_Unregister
+;
+MSG_OK_BUTTON (31//)
+_OK
+;
+MSG_OK (32//)
+OK
+;
+MSG_MICROPHONE (33//)
+Microphone
+;
+MSG_SPEAKER (34//)
+Speaker
+;
+MSG_DESCRIPTION (35//)
+SIP phone
+;
+MSG_REGISTER_HELP (36//)
+Adds the account or updates it, and registers it.
+;
+MSG_UNREGISTER_HELP (37//)
+Stops registering the account; it stays saved.
+;
+MSG_SETTINGS_HELP (38//)
+Sound, encryption, video and network.
+;
+MSG_REMOVE_CANCEL (39//)
+_Remove|_Cancel
+;
+MSG_REMOVE_ACCOUNT_PROMPT (40//)
+Remove the account\n%s?\n\nIts settings and password are deleted.
+;
+MSG_CONTACTS (41//)
+Contacts
+;
+MSG_REMOVE_CONTACT_PROMPT (42//)
+Remove %s from the address book?
+;
+MSG_CONTACT_NAME (43//)
+Name:
+;
+MSG_USE_ADDRESS_BUTTON (44//)
+_Use address
+;
+MSG_SAVE_BUTTON (45//)
+_Save
+;
+MSG_REMOVE_CONTACT_BUTTON (46//)
+_Remove...
+;
+MSG_EMOJI_INSERT (47//)
+Insert emoji
+;
+MSG_EMOJI_WINDOW (48//)
+Emoji
+;
+MSG_CHAT_TITLE (49//)
+Chat: %s
+;
+MSG_PLAY_GIF_BUTTON (50//)
+_Play GIF
+;
+MSG_SEND_BUTTON (51//)
+_Send
+;
+MSG_GIF_TITLE (52//)
+GIF animation
+;
+MSG_SETTINGS_TITLE (53//)
+aos-phone: settings
+;
+MSG_SOUND_TAB (54//)
+Sound
+;
+MSG_VIDEO_TAB (55//)
+Video
+;
+MSG_NETWORK_TAB (56//)
+Network
+;
+MSG_ENCRYPTION_NONE (57//)
+None
+;
+MSG_DEVICE_NONE (58//)
+none
+;
+MSG_AHI_UNIT (59//)
+Unit %d
+;
+MSG_AHI_UNIT_MODE (60//)
+Unit %d: %s
+;
+MSG_SPEAKER_LABEL (61//)
+Speaker:
+;
+MSG_RINGTONE_LABEL (62//)
+Ring tone:
+;
+MSG_MICROPHONE_LABEL (63//)
+Microphone:
+;
+MSG_MICROPHONE_GAIN (64//)
+Microphone gain:
+;
+MSG_MICROPHONE_GAIN_HELP (65//)
+Added to the sound of the microphone, in calls running too.
+;
+MSG_SPEAKER_GAIN (66//)
+Speaker gain:
+;
+MSG_SPEAKER_GAIN_HELP (67//)
+Added to the sound calls play, in calls running too.
+;
+MSG_ECHO_CANCELLATION (68//)
+Echo cancellation:
+;
+MSG_AHI_PREFERENCES_HELP (69//)
+The AHI preferences set the mode and\ninput of each unit.
+;
+MSG_AHI_PREFERENCES_BUTTON (70//)
+_AHI preferences...
+;
+MSG_MEDIA_ENCRYPTION (71//)
+Media encryption:
+;
+MSG_REQUIRE_ENCRYPTION (72//)
+Require encryption:
+;
+MSG_SRTP_HELP (73//)
+SRTP without requiring it reaches the Linphone\napps, which refuse calls without encryption,\nand still calls phones without SRTP.
+;
+MSG_CAMERA_LABEL (74//)
+Camera:
+;
+MSG_START_VIDEO (75//)
+Start calls with video:
+;
+MSG_VIDEO_LIMIT (76//)
+Received video limit:
+;
+MSG_VIDEO_LIMIT_HELP (77//)
+The bandwidth this phone announces, from which\nthe other side picks the size of its picture.
+;
+MSG_VIDEO_LIMIT_UNIT (78//)
+kbit/s; 0: no limit
+;
+MSG_SIP_PORT_LABEL (79//)
+SIP port (UDP):
+;
+MSG_SIP_PORT_HELP (80//)
+A fixed port helps when others call this\ncomputer by its IP address.
+;
+MSG_SIP_PORT_RANDOM (81//)
+0: a random free port
+;
+MSG_STUN_SERVER (82//)
+STUN server:
+;
+MSG_STUN_HELP (83//)
+e.g. stun.linphone.org: calls then use ICE,\nwhich helps through NAT. Empty: no ICE.
+;
+MSG_LOCKED_HELP (84//)
+Greyed settings come from tool types or\narguments of this start; they are not saved.
+;
+MSG_CANCEL_BUTTON (85//)
+_Cancel
+;
+MSG_CAPTURE_LOCKED (86//)
+Fixed by MICUNIT or TESTSOUND for this start.
+;
+MSG_ECHO_LOCKED (87//)
+Fixed by TESTSOUND for this start.
+;
+MSG_CAMERA_LOCKED (88//)
+Fixed by CAMERA or TESTVIDEO for this start.
+;
+MSG_PORT_LOCKED (89//)
+Fixed by PORT for this start.
+;
+MSG_STUN_LOCKED (90//)
+Fixed by STUN for this start.
+;
+MSG_SAVE_SETTINGS_HELP (91//)
+Saves the settings. A new camera takes\neffect when all current calls have ended.
+;
+MSG_REG_PROGRESS (92//)
+registering
+;
+MSG_REG_OK (93//)
+registered
+;
+MSG_REG_CLEARED (94//)
+unregistered
+;
+MSG_REG_FAILED (95//)
+registration failed
+;
+MSG_REG_NONE (96//)
+not registered
+;
+MSG_CALL_INCOMING (97//)
+incoming
+;
+MSG_CALL_OUTGOING (98//)
+calling
+;
+MSG_CALL_RINGING (99//)
+ringing
+;
+MSG_CALL_CONNECTED (100//)
+connected
+;
+MSG_CALL_PAUSED (101//)
+on hold
+;
+MSG_CALL_ENDED (102//)
+ended
+;
+MSG_CALL_FAILED (103//)
+failed
+;
+MSG_CALL_UNKNOWN (104//)
+?
+;
+MSG_ACCOUNT_COUNT (105//)
+%s: %s (%d accounts)
+;
+MSG_DEFAULT_SUFFIX (106//)
+, for calls
+;
+MSG_SERVER_LONG (107//)
+The server address is too long.
+;
+MSG_ACCOUNT_NAME_REQUIRED (108//)
+Enter the user name of the account,\ne.g. alice.
+;
+MSG_SERVER_REQUIRED (109//)
+Enter the server, e.g. sip.linphone.org;\nthe identity takes its domain from it.
+;
+MSG_IDENTITY_LONG (110//)
+The identity is too long.
+;
+MSG_BUSY (111//)
+the core is busy; try again
+;
+MSG_REGISTERING_ACCOUNT (112//)
+registering %s
+;
+MSG_PICK_REMOVE_ACCOUNT (113//)
+pick the account to remove
+;
+MSG_REMOVING_ACCOUNT (114//)
+removing %s
+;
+MSG_PICK_DEFAULT_ACCOUNT (115//)
+pick the account to call through
+;
+MSG_ADDRESS_REQUIRED (116//)
+Enter a SIP address or a user name in the Address field.
+;
+MSG_CALLING_PEER (117//)
+calling %s
+;
+MSG_REQUESTING_VIDEO (118//)
+asking for video
+;
+MSG_DISABLING_VIDEO (119//)
+turning video off
+;
+MSG_EMOJI_OPEN_FAILED (120//)
+cannot open the emoji picker
+;
+MSG_EMOJI_TOO_LONG (121//)
+the message is too long to insert an emoji
+;
+MSG_CHAT_OPEN_FAILED (122//)
+cannot open a chat window
+;
+MSG_GIF_SELECT_FIRST (123//)
+Select a GIF in the chat first.
+;
+MSG_GIF_BUSY (124//)
+The core is busy. Try opening the GIF again.
+;
+MSG_GIF_OPEN_FAILED (125//)
+Cannot open the GIF animation.
+;
+MSG_SEND_BUSY (126//)
+the core is busy; the message was not sent
+;
+MSG_CHAT_ME (127//)
+me
+;
+MSG_MESSAGE_TOO_LONG (128//)
+the message is too long to send
+;
+MSG_CONTACTS_SAVE_FAILED (129//)
+Cannot save the address book.
+;
+MSG_CONTACT_TOO_LONG (130//)
+The contact name or address is too long.
+;
+MSG_CONTACT_ADDRESS_REQUIRED (131//)
+Enter a SIP address or a user name for this contact.
+;
+MSG_CONTACTS_FULL (132//)
+The address book is full.
+;
+MSG_PICK_REMOVE_CONTACT (133//)
+Select the contact to remove.
+;
+MSG_PICK_USE_CONTACT (134//)
+Select a contact to use.
+;
+MSG_CONTACTS_READ_FAILED (135//)
+Cannot read the address book.
+;
+MSG_CONTACTS_OPEN_FAILED (136//)
+Cannot open the address book.
+;
+MSG_SETTINGS_NOT_READY (137//)
+the settings are not known before the core runs
+;
+MSG_SETTINGS_OPEN_FAILED (138//)
+cannot open the settings window
+;
+MSG_SETTINGS_SAVING (139//)
+saving the settings
+;
+MSG_AHI_PREFERENCES_FAILED (140//)
+the AHI preferences program cannot be started
+;
+MSG_AHI_PREFERENCES_NEXT (141//)
+the AHI preferences apply to the next calls; reopen this window to see the new modes
+;
+MSG_CORE_START_FAILED (142//)
+the linphone core could not start; check the network and PROGDIR:share
+;
+MSG_ACCOUNT_STATUS (143//)
+account %s: %s%s%s
+;
+MSG_NO_REASON (144//)
+no reason given
+;
+MSG_SERVER_UNREACHABLE (145//)
+the server cannot be reached
+;
+MSG_REGISTRATION_ERROR (146//)
+The registration of\n%s\nfailed: %s.\n\nCheck the server, the user name and the password.
+;
+MSG_INCOMING_FROM (147//)
+incoming call from %s
+;
+MSG_VIDEO_WITH (148//)
+video %s with %s
+;
+MSG_VIDEO_ON (149//)
+on
+;
+MSG_VIDEO_OFF (150//)
+off
+;
+MSG_CONNECTED_WITH (151//)
+connected with %s%s
+;
+MSG_WITH_VIDEO (152//)
+, with video
+;
+MSG_CALL_RESULT (153//)
+call with %s %s%s%s
+;
+MSG_LAST_MESSAGE_FAILED (154//)
+the last message was not delivered
+;
+MSG_RECORDING_CALL (155//)
+recording call %d to %s
+;
+MSG_SNAPSHOT_CALL (156//)
+snapshot of call %d to %s
+;
+MSG_ACCOUNT_CANNOT_REGISTER (157//)
+The account\n%s\ncannot be registered: %s.
+;
+MSG_SETTINGS_SAVE_UNCONFIRMED (158//)
+the settings save could not be confirmed
+;
+MSG_EVENTS_LOST (159//)
+%d core events were lost while the interface was busy
+;
+MSG_SETTINGS_SAVED (160//)
+settings saved
+;
+MSG_SETTINGS_WINDOW_GONE (161//)
+the settings window is gone
+;
+MSG_SRTP_REQUIRED (162//)
+Select SRTP before requiring encryption.
+;
+MSG_VIDEO_LIMIT_INVALID (163//)
+Enter the received video limit in kbit/s,\nor 0 for no limit.
+;
+MSG_SIP_PORT_INVALID (164//)
+Enter a SIP port from 1 to 65535,\nor 0 for a random free port.
+;
+MSG_STUN_HAS_BLANKS (165//)
+The STUN server must not contain blanks.
+;
+MSG_PORT_ARGUMENT_INVALID (166//)
+PORT must be from 1 to 65535, or 0 for a random free port
+;
+MSG_VIDEO_SIZE_INVALID (167//)
+TESTVIDEOSIZE must be <width>x<height>, e.g. 320x240
+;
+MSG_MICUNIT_INVALID (168//)
+MICUNIT must be an AHI unit from 0 to 3
+;
+MSG_NO_NETWORK (169//)
+no network: bsdsocket.library is not available
+;
+MSG_NO_INTERFACE (170//)
+cannot create the interface
+;
+MSG_NO_CORE_THREAD (171//)
+cannot start the core thread

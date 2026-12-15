@@ -18,6 +18,7 @@
 #include "core.h"
 #include "gif_player.h"
 #include "lamp.h"
+#include "localization.h"
 #include "mui_compat.h"
 #include "settings.h"
 #include "settings_text.h"
@@ -31,6 +32,7 @@
 
 #include <SDI/SDI_hook.h>
 #include <clib/alib_protos.h>
+#include <proto/commodities.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/muimaster.h>
@@ -46,9 +48,9 @@
    (MUIA_Text_HiCharIdx), MUI of MorphOS a given character
    (MUIA_Text_HiChar). */
 #ifdef MUIA_Text_HiCharIdx
-#define AOS_VIDEO_LABEL MUIA_Text_Contents, (IPTR) "_Video", MUIA_Text_HiCharIdx, '_'
+#define AOS_VIDEO_LABEL(text, key) MUIA_Text_Contents, (IPTR)(text), MUIA_Text_HiCharIdx, '_'
 #else
-#define AOS_VIDEO_LABEL MUIA_Text_Contents, (IPTR) "Video", MUIA_Text_HiChar, 'v'
+#define AOS_VIDEO_LABEL(text, key) MUIA_Text_Contents, (IPTR)((text) + ((text)[0] == '_')), MUIA_Text_HiChar, (key)
 #endif
 
 #define MAX_CHATS      8
@@ -230,6 +232,7 @@ static struct {
     struct aos_core_settings settings_base; /* what the settings window and SET edit */
     struct aos_core_settings settings;      /* the edited settings */
     struct aos_core_devices devices;
+    struct Hook broker_hook;
     struct Hook rexx_hooks[RX_COUNT];
 } gui;
 
@@ -362,26 +365,26 @@ static int shown_reg_state(int state, int before) {
     return state;
 }
 
-static const char *reg_name(int state) {
+static enum aos_message_id reg_state_message(int state) {
     switch (state) {
-    case AOS_REG_PROGRESS: return "registering";
-    case AOS_REG_OK: return "registered";
-    case AOS_REG_CLEARED: return "unregistered";
-    case AOS_REG_FAILED: return "registration failed";
-    default: return "not registered";
+    case AOS_REG_PROGRESS: return MSG_REG_PROGRESS;
+    case AOS_REG_OK: return MSG_REG_OK;
+    case AOS_REG_CLEARED: return MSG_REG_CLEARED;
+    case AOS_REG_FAILED: return MSG_REG_FAILED;
+    default: return MSG_REG_NONE;
     }
 }
 
-static const char *call_state_name(int state) {
+static enum aos_message_id call_state_message(int state) {
     switch (state) {
-    case AOS_CALL_INCOMING: return "incoming";
-    case AOS_CALL_OUTGOING: return "calling";
-    case AOS_CALL_RINGING: return "ringing";
-    case AOS_CALL_CONNECTED: return "connected";
-    case AOS_CALL_PAUSED: return "on hold";
-    case AOS_CALL_ENDED: return "ended";
-    case AOS_CALL_FAILED: return "failed";
-    default: return "?";
+    case AOS_CALL_INCOMING: return MSG_CALL_INCOMING;
+    case AOS_CALL_OUTGOING: return MSG_CALL_OUTGOING;
+    case AOS_CALL_RINGING: return MSG_CALL_RINGING;
+    case AOS_CALL_CONNECTED: return MSG_CALL_CONNECTED;
+    case AOS_CALL_PAUSED: return MSG_CALL_PAUSED;
+    case AOS_CALL_ENDED: return MSG_CALL_ENDED;
+    case AOS_CALL_FAILED: return MSG_CALL_FAILED;
+    default: return MSG_CALL_UNKNOWN;
     }
 }
 
@@ -497,7 +500,7 @@ static const char *compose_account(const char *identity_field, const char *serve
     trim_copy(typed, sizeof(typed), server_field);
     int n = snprintf(server, server_size, "%s%s", typed[0] != '\0' && scheme_len(typed) == 0 ? "sip:" : "", typed);
     if (n < 0 || (size_t)n >= server_size) {
-        return "The server address is too long.";
+        return aos_message(MSG_SERVER_LONG);
     }
     server_domain(typed, host, sizeof(host));
 
@@ -505,18 +508,18 @@ static const char *compose_account(const char *identity_field, const char *serve
     size_t scheme = scheme_len(typed);
     const char *user = typed + scheme;
     if (user[0] == '\0' || user[0] == '@') {
-        return "Enter the user name of the account,\ne.g. alice.";
+        return aos_message(MSG_ACCOUNT_NAME_REQUIRED);
     }
     if (strchr(user, '@') != NULL) {
         n = snprintf(identity, identity_size, "%s%s", scheme == 0 ? "sip:" : "", typed);
     } else if (host[0] == '\0') {
-        return "Enter the server, e.g. sip.linphone.org;\nthe identity takes its domain from it.";
+        return aos_message(MSG_SERVER_REQUIRED);
     } else {
         n = snprintf(identity, identity_size, "%.*s%s@%s", (int)(scheme != 0 ? scheme : 4),
                      scheme != 0 ? typed : "sip:", user, host);
     }
     if (n < 0 || (size_t)n >= identity_size) {
-        return "The identity is too long.";
+        return aos_message(MSG_IDENTITY_LONG);
     }
     return NULL;
 }
@@ -601,12 +604,12 @@ static struct gui_account *find_account(const char *identity) {
    through. */
 static void show_lamp(const struct gui_account *account) {
     ULONG colour = AOS_LAMP_RED;
-    const char *help = "no account";
+    const char *help = aos_label(MSG_NO_ACCOUNT);
     if (account != NULL) {
         colour = account->state == AOS_REG_OK         ? AOS_LAMP_GREEN
                  : account->state == AOS_REG_PROGRESS ? AOS_LAMP_YELLOW
                                                       : AOS_LAMP_RED;
-        help = reg_name(account->state); /* Zune keeps the pointer */
+        help = aos_label(reg_state_message(account->state)); /* Zune keeps the pointer */
     }
     SetAttrs(gui.account_lamp, AOS_LAMP_COLOUR, colour, MUIA_ShortHelp, (IPTR)help, TAG_DONE);
 }
@@ -615,12 +618,12 @@ static void show_account(void) {
     char line[AOS_CORE_ADDR_MAX + 64], shown[sizeof(line)];
     const struct gui_account *account = default_account();
     if (account == NULL) {
-        snprintf(line, sizeof(line), "no account");
+        snprintf(line, sizeof(line), "%s", aos_message(MSG_NO_ACCOUNT));
     } else if (gui.account_count > 1) {
-        snprintf(line, sizeof(line), "%s: %s (%d accounts)", account->identity, reg_name(account->state),
+        snprintf(line, sizeof(line), aos_message(MSG_ACCOUNT_COUNT), account->identity, aos_message(reg_state_message(account->state)),
                  gui.account_count);
     } else {
-        snprintf(line, sizeof(line), "%s: %s", account->identity, reg_name(account->state));
+        snprintf(line, sizeof(line), "%s: %s", account->identity, aos_message(reg_state_message(account->state)));
     }
     to_display(line, shown, sizeof(shown));
     set_text(gui.account_text, shown);
@@ -637,8 +640,8 @@ static void show_accounts(void) {
     for (int i = 0; i < gui.account_count; ++i) {
         const struct gui_account *account = &gui.accounts[i];
         char line[AOS_CORE_ADDR_MAX + 64], shown[sizeof(line) + 2];
-        snprintf(line, sizeof(line), "%s: %s%s", account->identity, reg_name(account->state),
-                 account->is_default ? ", for calls" : "");
+        snprintf(line, sizeof(line), "%s: %s%s", account->identity, aos_message(reg_state_message(account->state)),
+                 account->is_default ? aos_message(MSG_DEFAULT_SUFFIX) : "");
         /* The MUI escape goes in after to_display(), which keeps only
            printable characters. */
         shown[0] = '\33';
@@ -694,7 +697,7 @@ static IPTR register_account(const char *typed_identity, const char *typed_passw
     int rc = aos_core_register(identity, password, server);
     memset(password, 0, sizeof(password));
     if (rc != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     if (from_window) {
@@ -702,7 +705,7 @@ static IPTR register_account(const char *typed_identity, const char *typed_passw
         gui.watch_left = WATCH_SECONDS;
     }
     fill_form(identity, server); /* also empties the password field */
-    status("registering %s", identity);
+    status(aos_message(MSG_REGISTERING_ACCOUNT), identity);
     return TRUE;
 }
 
@@ -718,7 +721,7 @@ static IPTR do_register(void) {
 
 static IPTR do_unregister(const char *identity) {
     if (aos_core_unregister(identity) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     return TRUE;
@@ -749,33 +752,33 @@ static IPTR do_new_account(void) {
 /* Removes an account; from the window only after the user confirms. */
 static IPTR remove_account(const char *identity, int ask) {
     if (identity[0] == '\0' || find_account(identity) == NULL) {
-        status("pick the account to remove");
+        status(aos_message(MSG_PICK_REMOVE_ACCOUNT));
         return FALSE;
     }
     if (ask) {
         char shown[AOS_CORE_ADDR_MAX];
         to_display(identity, shown, sizeof(shown));
-        if (MUI_Request(gui.app, gui.account_win, 0, (STRPTR) "aos-phone", (STRPTR) "_Remove|_Cancel",
-                        (STRPTR) "Remove the account\n%s?\n\nIts settings and password are deleted.",
+        if (MUI_Request(gui.app, gui.account_win, 0, (STRPTR) "aos-phone", (STRPTR)aos_label(MSG_REMOVE_CANCEL),
+                        (STRPTR)aos_label(MSG_REMOVE_ACCOUNT_PROMPT),
                         (IPTR)shown) != 1) {
             return FALSE;
         }
     }
     if (aos_core_remove_account(identity) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
-    status("removing %s", identity);
+    status(aos_message(MSG_REMOVING_ACCOUNT), identity);
     return TRUE;
 }
 
 static IPTR use_account(const char *identity) {
     if (identity[0] == '\0' || find_account(identity) == NULL) {
-        status("pick the account to call through");
+        status(aos_message(MSG_PICK_DEFAULT_ACCOUNT));
         return FALSE;
     }
     if (aos_core_set_default_account(identity) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     return TRUE;
@@ -843,16 +846,16 @@ static void show_call_window(void) {
     const struct gui_call *call = &gui.shown;
     char line[LINE_MAX_LEN], shown[LINE_MAX_LEN];
     if (call->id == 0) {
-        set_text(gui.call_peer_text, "no call");
+        set_text(gui.call_peer_text, aos_label(MSG_NO_CALL));
         set_text(gui.call_state_text, "");
         set_text(gui.call_time_text, "");
     } else {
         to_display(call->peer, shown, sizeof(shown));
         set_text(gui.call_peer_text, shown);
         if (call_final(call->state) && call->reason[0] != '\0') {
-            snprintf(line, sizeof(line), "%s: %s", call_state_name(call->state), call->reason);
+            snprintf(line, sizeof(line), "%s: %s", aos_message(call_state_message(call->state)), call->reason);
         } else {
-            snprintf(line, sizeof(line), "%s", call_state_name(call->state));
+            snprintf(line, sizeof(line), "%s", aos_message(call_state_message(call->state)));
         }
         /* An incoming call in bold. The MUI escape goes in after to_display(),
            which keeps only printable characters. */
@@ -893,7 +896,7 @@ static void show_call_list(void) {
         if (call->id == 0) {
             continue;
         }
-        snprintf(line, sizeof(line), "%s - %s", call->peer, call_state_name(call->state));
+        snprintf(line, sizeof(line), "%s - %s", call->peer, aos_message(call_state_message(call->state)));
         to_display(line, shown, sizeof(shown));
         DoMethod(gui.calls_list, MUIM_List_InsertSingle, (IPTR)shown, MUIV_List_Insert_Bottom);
         if (call->id == gui.shown.id) {
@@ -955,14 +958,14 @@ static IPTR do_call(void) {
     char address[AOS_CORE_ADDR_MAX];
     string_utf8(gui.address_str, address, sizeof(address));
     if (address[0] == '\0') {
-        show_error("Enter a SIP address or a user name in the Address field.");
+        show_error(aos_message(MSG_ADDRESS_REQUIRED));
         return FALSE;
     }
     if (aos_core_call(address) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
-    status("calling %s", address);
+    status(aos_message(MSG_CALLING_PEER), address);
     return TRUE;
 }
 
@@ -971,7 +974,7 @@ static IPTR do_call(void) {
 static IPTR do_answer(void) {
     int id = gui.shown.id != 0 && gui.shown.state == AOS_CALL_INCOMING ? gui.shown.id : 0;
     if (aos_core_answer(id) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     return TRUE;
@@ -980,7 +983,7 @@ static IPTR do_answer(void) {
 static IPTR do_hangup(void) {
     int id = gui.shown.id != 0 && !call_final(gui.shown.state) ? gui.shown.id : 0;
     if (aos_core_hangup(id) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     return TRUE;
@@ -990,7 +993,7 @@ static IPTR do_hangup(void) {
 static IPTR do_play(const char *file) {
     int id = gui.shown.id != 0 && gui.shown.state == AOS_CALL_CONNECTED ? gui.shown.id : 0;
     if (aos_core_play(id, file) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     return TRUE;
@@ -1001,7 +1004,7 @@ static IPTR do_play(const char *file) {
 static IPTR do_snapshot(const char *file) {
     int id = gui.shown.id != 0 && gui.shown.state == AOS_CALL_CONNECTED ? gui.shown.id : 0;
     if (aos_core_snapshot(id, file) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     return TRUE;
@@ -1012,11 +1015,11 @@ static IPTR do_snapshot(const char *file) {
 static IPTR do_set_video(int on) {
     int id = gui.shown.id != 0 && gui.shown.state == AOS_CALL_CONNECTED ? gui.shown.id : 0;
     if (aos_core_set_video(id, on) != 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         show_call_window();
         return FALSE;
     }
-    status(on ? "asking for video" : "turning video off");
+    status(on ? aos_message(MSG_REQUESTING_VIDEO) : aos_message(MSG_DISABLING_VIDEO));
     return TRUE;
 }
 
@@ -1119,11 +1122,11 @@ static Object *emoji_picture(size_t index, BOOL large, const char *help) {
 }
 
 static Object *emoji_launcher(void) {
-    Object *button = emoji_picture(AOS_EMOJI_SMILE, FALSE, "Insert emoji");
+    Object *button = emoji_picture(AOS_EMOJI_SMILE, FALSE, aos_label(MSG_EMOJI_INSERT));
     if (button == NULL) {
         button = PopButton(MUII_PopUp);
         if (button != NULL) {
-            set(button, MUIA_ShortHelp, (IPTR) "Insert emoji");
+            set(button, MUIA_ShortHelp, (IPTR)aos_label(MSG_EMOJI_INSERT));
         }
     }
     return button;
@@ -1230,8 +1233,8 @@ static Object *create_chat_window(int index) {
                     MUIA_CycleChain, 1,
                 End,
                 Child, emoji_button = emoji_launcher(),
-                Child, chat->play_gif = SimpleButton("_Play GIF"),
-                Child, send = SimpleButton("_Send"),
+                Child, chat->play_gif = SimpleButton(aos_label(MSG_PLAY_GIF_BUTTON)),
+                Child, send = SimpleButton(aos_label(MSG_SEND_BUTTON)),
             End,
         End,
     End;
@@ -1272,7 +1275,7 @@ static Object *create_emoji_window(void) {
     Object *choices = NULL;
     /* clang-format off */
     Object *win = WindowObject,
-        MUIA_Window_Title, (IPTR)"Emoji",
+        MUIA_Window_Title, (IPTR)aos_label(MSG_EMOJI_WINDOW),
         WindowContents, choices = ColGroup(6), End,
     End;
     /* clang-format on */
@@ -1303,7 +1306,7 @@ static IPTR open_emoji(int index) {
         gui.emoji_win = create_emoji_window();
     }
     if (gui.emoji_win == NULL) {
-        show_error("cannot open the emoji picker");
+        show_error(aos_message(MSG_EMOJI_OPEN_FAILED));
         return FALSE;
     }
     gui.emoji_chat = &gui.chats[index];
@@ -1328,7 +1331,7 @@ static IPTR insert_emoji(size_t index) {
     size_t used = strlen(draft), added = strlen(name);
     close_emoji();
     if (used + added >= INPUT_MAX) {
-        show_error("the message is too long to insert an emoji");
+        show_error(aos_message(MSG_EMOJI_TOO_LONG));
         return FALSE;
     }
     IPTR cursor = 0;
@@ -1350,7 +1353,7 @@ static void set_chat_peer(struct chat *chat, const char *peer) {
     char shown[AOS_CORE_ADDR_MAX];
     copy_text(chat->peer, sizeof(chat->peer), peer);
     to_display(peer, shown, sizeof(shown));
-    snprintf(chat->title, sizeof(chat->title), "Chat: %s", shown);
+    snprintf(chat->title, sizeof(chat->title), aos_label(MSG_CHAT_TITLE), shown);
     if (chat->win != NULL) {
         set(chat->win, MUIA_Window_Title, (IPTR)chat->title);
     }
@@ -1391,7 +1394,7 @@ static struct chat *open_chat(const char *peer, BOOL typed) {
         if (chat->win == NULL) {
             chat->win = create_chat_window(pick);
             if (chat->win == NULL) {
-                status("cannot open a chat window");
+                status(aos_message(MSG_CHAT_OPEN_FAILED));
                 return NULL;
             }
         }
@@ -1426,11 +1429,11 @@ static IPTR play_gif(int index) {
     struct chat_row *row = NULL;
     DoMethod(gui.chats[index].list, MUIM_List_GetEntry, MUIV_List_GetEntry_Active, (IPTR)&row);
     if (row == NULL || row->gif == 0) {
-        show_error("Select a GIF in the chat first.");
+        show_error(aos_message(MSG_GIF_SELECT_FIRST));
         return FALSE;
     }
     if (aos_core_open_gif(row->gif) != 0) {
-        show_error("The core is busy. Try opening the GIF again.");
+        show_error(aos_message(MSG_GIF_BUSY));
         return FALSE;
     }
     return TRUE;
@@ -1439,7 +1442,7 @@ static IPTR play_gif(int index) {
 static void show_gif(unsigned char *bytes, size_t size) {
     Object *win = aos_gif_window_new(gui.gif_class, gui.app, bytes, size);
     if (win == NULL) {
-        show_error("Cannot open the GIF animation.");
+        show_error(aos_message(MSG_GIF_OPEN_FAILED));
         return;
     }
     if (gui.gif_win != NULL) {
@@ -1454,10 +1457,10 @@ static void show_gif(unsigned char *bytes, size_t size) {
 static int send_text(struct chat *chat, const char *utf8) {
     int id = aos_core_send_message(chat->peer, utf8);
     if (id < 0) {
-        chat_line(chat, "!", "the core is busy; the message was not sent");
+        chat_line(chat, "!", aos_message(MSG_SEND_BUSY));
         return -1;
     }
-    chat_line(chat, "me", utf8);
+    chat_line(chat, aos_message(MSG_CHAT_ME), utf8);
     printf("aos-phone: message %d to %s: %s\n", id, chat->peer, utf8);
     return 0;
 }
@@ -1470,7 +1473,7 @@ static IPTR do_send_chat(int index) {
     char draft[INPUT_MAX * 4 + 1], text[AOS_CORE_TEXT_MAX];
     aos_text_to_utf8(chat_draft(chat), draft, sizeof(draft));
     if (aos_text_expand_emoji(draft, text, sizeof(text)) != 0) {
-        show_error("the message is too long to send");
+        show_error(aos_message(MSG_MESSAGE_TOO_LONG));
         return FALSE;
     }
     if (text[0] == '\0') {
@@ -1489,7 +1492,7 @@ static IPTR do_open_chat(void) {
     char address[AOS_CORE_ADDR_MAX];
     string_utf8(gui.address_str, address, sizeof(address));
     if (address[0] == '\0') {
-        show_error("Enter a SIP address or a user name in the Address field.");
+        show_error(aos_message(MSG_ADDRESS_REQUIRED));
         return FALSE;
     }
     struct chat *chat = open_chat(address, TRUE);
@@ -1555,7 +1558,7 @@ static void refresh_contacts(LONG row) {
 
 static BOOL write_contacts(const struct aos_contacts *updated, LONG row) {
     if (aos_contacts_save(gui.contacts.data_dir, updated) != 0) {
-        show_error("Cannot save the address book.");
+        show_error(aos_message(MSG_CONTACTS_SAVE_FAILED));
         return FALSE;
     }
     gui.contacts.book = *updated;
@@ -1568,21 +1571,21 @@ static IPTR save_contact(void) {
     string_utf8(gui.contacts.name, name, sizeof(name));
     string_utf8(gui.contacts.address, address, sizeof(address));
     if (strlen(name) >= AOS_CONTACT_NAME_MAX || strlen(address) >= AOS_CORE_ADDR_MAX) {
-        show_error("The contact name or address is too long.");
+        show_error(aos_message(MSG_CONTACT_TOO_LONG));
         return FALSE;
     }
     struct aos_contact entry = {0};
     trim_copy(entry.name, sizeof(entry.name), name);
     trim_copy(entry.address, sizeof(entry.address), address);
     if (!aos_contact_valid(&entry)) {
-        show_error("Enter a SIP address or a user name for this contact.");
+        show_error(aos_message(MSG_CONTACT_ADDRESS_REQUIRED));
         return FALSE;
     }
     struct aos_contacts updated = gui.contacts.book;
     LONG row = active_contact();
     if (row < 0) {
         if (updated.count == AOS_CONTACTS_MAX) {
-            show_error("The address book is full.");
+            show_error(aos_message(MSG_CONTACTS_FULL));
             return FALSE;
         }
         row = (LONG)updated.count++;
@@ -1594,13 +1597,13 @@ static IPTR save_contact(void) {
 static IPTR remove_contact(void) {
     LONG row = active_contact();
     if (row < 0) {
-        show_error("Select the contact to remove.");
+        show_error(aos_message(MSG_PICK_REMOVE_CONTACT));
         return FALSE;
     }
     char address[AOS_CORE_ADDR_MAX];
     to_display(gui.contacts.book.entries[row].address, address, sizeof(address));
-    if (MUI_Request(gui.app, gui.contacts.win, 0, (STRPTR) "Contacts", (STRPTR) "_Remove|_Cancel",
-                    (STRPTR) "Remove %s from the address book?", (IPTR)address) == 0) {
+    if (MUI_Request(gui.app, gui.contacts.win, 0, (STRPTR)aos_label(MSG_CONTACTS), (STRPTR)aos_label(MSG_REMOVE_CANCEL),
+                    (STRPTR)aos_label(MSG_REMOVE_CONTACT_PROMPT), (IPTR)address) == 0) {
         return FALSE;
     }
     struct aos_contacts updated = gui.contacts.book;
@@ -1616,7 +1619,7 @@ static IPTR remove_contact(void) {
 static IPTR use_contact(void) {
     LONG row = active_contact();
     if (row < 0) {
-        show_error("Select a contact to use.");
+        show_error(aos_message(MSG_PICK_USE_CONTACT));
         return FALSE;
     }
     char shown[AOS_CORE_ADDR_MAX];
@@ -1632,7 +1635,7 @@ static Object *create_contacts_window(void) {
     Object *view, *use, *add, *save, *remove;
     /* clang-format off */
     Object *win = WindowObject,
-        MUIA_Window_Title, (IPTR)"Contacts",
+        MUIA_Window_Title, (IPTR)aos_label(MSG_CONTACTS),
         MUIA_Window_ID, MAKE_ID('A', 'P', 'C', 'T'),
         MUIA_Window_Width, MUIV_Window_Width_Screen(40),
         MUIA_Window_Height, MUIV_Window_Height_Screen(35),
@@ -1646,20 +1649,20 @@ static Object *create_contacts_window(void) {
                 End,
             End,
             Child, ColGroup(2),
-                Child, Label2("Name:"),
+                Child, Label2(aos_label(MSG_CONTACT_NAME)),
                 Child, gui.contacts.name = StringObject, StringFrame,
                     MUIA_String_MaxLen, AOS_CONTACT_NAME_MAX, MUIA_CycleChain, 1,
                 End,
-                Child, Label2("Address:"),
+                Child, Label2(aos_label(MSG_ADDRESS_LABEL)),
                 Child, gui.contacts.address = StringObject, StringFrame,
                     MUIA_String_MaxLen, AOS_CORE_ADDR_MAX, MUIA_CycleChain, 1,
                 End,
             End,
             Child, HGroup,
-                Child, use = SimpleButton("_Use address"),
-                Child, add = SimpleButton("_New"),
-                Child, save = SimpleButton("_Save"),
-                Child, remove = SimpleButton("_Remove..."),
+                Child, use = SimpleButton(aos_label(MSG_USE_ADDRESS_BUTTON)),
+                Child, add = SimpleButton(aos_label(MSG_NEW_BUTTON)),
+                Child, save = SimpleButton(aos_label(MSG_SAVE_BUTTON)),
+                Child, remove = SimpleButton(aos_label(MSG_REMOVE_CONTACT_BUTTON)),
             End,
         End,
     End;
@@ -1685,12 +1688,12 @@ static Object *create_contacts_window(void) {
 static IPTR open_contacts(void) {
     if (gui.contacts.win == NULL) {
         if (aos_contacts_load(gui.contacts.data_dir, &gui.contacts.book) != 0) {
-            show_error("Cannot read the address book.");
+            show_error(aos_message(MSG_CONTACTS_READ_FAILED));
             return FALSE;
         }
         gui.contacts.win = create_contacts_window();
         if (gui.contacts.win == NULL) {
-            show_error("Cannot open the address book.");
+            show_error(aos_message(MSG_CONTACTS_OPEN_FAILED));
             return FALSE;
         }
         refresh_contacts(MUIV_List_Active_Off);
@@ -1716,7 +1719,7 @@ static IPTR do_open_settings(void) {
         return TRUE;
     }
     if (aos_core_get_settings(&gui.settings) != 0 || aos_core_get_devices(&gui.devices) != 0) {
-        status("the settings are not known before the core runs");
+        status(aos_message(MSG_SETTINGS_NOT_READY));
         return FALSE;
     }
     struct aos_settings_actions actions = {gui.app, MUIM_Phone_SaveSettings, MUIM_Phone_CloseSettings,
@@ -1726,7 +1729,7 @@ static IPTR do_open_settings(void) {
     set(gui.error_win, MUIA_Window_RefWindow, (IPTR)gui.main_win);
     win = aos_settings_window_create(&actions, &gui.settings, &gui.devices);
     if (win == NULL) {
-        status("cannot open the settings window");
+        status(aos_message(MSG_SETTINGS_OPEN_FAILED));
         return FALSE;
     }
     set(win, MUIA_Window_Open, TRUE);
@@ -1744,11 +1747,11 @@ static IPTR do_save_settings(void) {
     }
     int request = aos_core_apply_settings(&gui.settings_base, &gui.settings);
     if (request < 0) {
-        status("the core is busy; try again");
+        status(aos_message(MSG_BUSY));
         return FALSE;
     }
     gui.settings_saving = request;
-    status("saving the settings");
+    status(aos_message(MSG_SETTINGS_SAVING));
     return TRUE;
 }
 
@@ -1761,10 +1764,10 @@ static IPTR do_close_settings(void) {
 
 static IPTR do_ahi_prefs(void) {
     if (aos_settings_run_ahi_prefs() != 0) {
-        status("the AHI preferences program cannot be started");
+        status(aos_message(MSG_AHI_PREFERENCES_FAILED));
         return FALSE;
     }
-    status("the AHI preferences apply to the next calls; reopen this window to see the new modes");
+    status(aos_message(MSG_AHI_PREFERENCES_NEXT));
     return TRUE;
 }
 
@@ -1806,7 +1809,7 @@ static void on_event(const struct aos_core_event *event) {
         show_account(); /* the list of accounts follows */
         break;
     case AOS_EVENT_START_FAILED:
-        status("the linphone core could not start; check the network and PROGDIR:share");
+        status(aos_message(MSG_CORE_START_FAILED));
         break;
     case AOS_EVENT_ACCOUNT: {
         struct gui_account *account = find_account(event->peer);
@@ -1820,7 +1823,8 @@ static void on_event(const struct aos_core_event *event) {
             }
             show_accounts();
         }
-        status("account %s: %s%s%s", event->peer, reg_name(state), event->text[0] ? " - " : "", event->text);
+        status(aos_message(MSG_ACCOUNT_STATUS), event->peer, aos_message(reg_state_message(state)),
+               event->text[0] ? " - " : "", event->text);
         /* The result of a registration started from the window. A server
            change unregisters first and a renewal comes before the answer,
            so only success or failure ends the watch. */
@@ -1829,11 +1833,11 @@ static void on_event(const struct aos_core_event *event) {
             gui.watch[0] = '\0';
             gui.watch_left = 0;
             if (event->state == AOS_REG_FAILED) {
-                const char *reason = event->text[0] != '\0' ? event->text : "no reason given";
+                const char *reason = event->text[0] != '\0' ? event->text : aos_message(MSG_NO_REASON);
                 if (strcmp(reason, "io error") == 0) {
-                    reason = "the server cannot be reached";
+                    reason = aos_message(MSG_SERVER_UNREACHABLE);
                 }
-                show_error("The registration of\n%s\nfailed: %s.\n\nCheck the server, the user name and the password.",
+                show_error(aos_message(MSG_REGISTRATION_ERROR),
                            event->peer, reason);
             }
         }
@@ -1856,18 +1860,18 @@ static void on_event(const struct aos_core_event *event) {
     case AOS_EVENT_CALL: {
         const struct gui_call *before = find_call(event->id);
         int was_connected = before != NULL && before->state == AOS_CALL_CONNECTED;
-        printf("aos-phone: call %d %s%s: %s (%s)\n", event->id, call_state_name(event->state),
+        printf("aos-phone: call %d %s%s: %s (%s)\n", event->id, aos_english(call_state_message(event->state)),
                event->video ? " with video" : "", event->peer, event->text);
         on_call_event(event);
         if (event->state == AOS_CALL_INCOMING) {
-            status("incoming call from %s", event->peer);
+            status(aos_message(MSG_INCOMING_FROM), event->peer);
         } else if (event->state == AOS_CALL_CONNECTED && was_connected) {
-            status("video %s with %s", event->video ? "on" : "off", event->peer);
+            status(aos_message(MSG_VIDEO_WITH), event->video ? aos_message(MSG_VIDEO_ON) : aos_message(MSG_VIDEO_OFF), event->peer);
         } else if (event->state == AOS_CALL_CONNECTED) {
-            status("connected with %s%s", event->peer, event->video ? ", with video" : "");
+            status(aos_message(MSG_CONNECTED_WITH), event->peer, event->video ? aos_message(MSG_WITH_VIDEO) : "");
         } else if (call_final(event->state)) {
-            status("call with %s %s%s%s", event->peer, call_state_name(event->state), event->text[0] ? ": " : "",
-                   event->text);
+            status(aos_message(MSG_CALL_RESULT), event->peer, aos_message(call_state_message(event->state)),
+                   event->text[0] ? ": " : "", event->text);
         }
         break;
     }
@@ -1901,27 +1905,27 @@ static void on_event(const struct aos_core_event *event) {
     case AOS_EVENT_MESSAGE_STATE:
         printf("aos-phone: message %d to %s: %s\n", event->id, event->peer, msg_state_name(event->state));
         if (event->state == AOS_MSG_FAILED && (chat = find_chat(event->peer)) != NULL) {
-            chat_line(chat, "!", "the last message was not delivered");
+            chat_line(chat, "!", aos_message(MSG_LAST_MESSAGE_FAILED));
         }
         break;
     case AOS_EVENT_RECORDING: {
         /* status() takes UTF-8; the file name is in the system code page. */
         char file[AOS_CORE_TEXT_MAX];
         aos_text_to_utf8(event->text, file, sizeof(file));
-        status("recording call %d to %s", event->id, file);
+        status(aos_message(MSG_RECORDING_CALL), event->id, file);
         break;
     }
     case AOS_EVENT_SNAPSHOT: {
         char file[AOS_CORE_TEXT_MAX];
         aos_text_to_utf8(event->text, file, sizeof(file));
-        status("snapshot of call %d to %s", event->id, file);
+        status(aos_message(MSG_SNAPSHOT_CALL), event->id, file);
         break;
     }
     case AOS_EVENT_ERROR:
         if (event->peer[0] != '\0' && gui.watch[0] != '\0' && strcmp(event->peer, gui.watch) == 0) {
             gui.watch[0] = '\0';
             gui.watch_left = 0;
-            show_error("The account\n%s\ncannot be registered: %s.", event->peer, event->text);
+            show_error(aos_message(MSG_ACCOUNT_CANNOT_REGISTER), event->peer, event->text);
         } else {
             status("%s", event->text);
         }
@@ -1930,9 +1934,9 @@ static void on_event(const struct aos_core_event *event) {
     case AOS_EVENT_LOST:
         if (gui.settings_saving != 0) {
             gui.settings_saving = 0;
-            status("the settings save could not be confirmed");
+            status(aos_message(MSG_SETTINGS_SAVE_UNCONFIRMED));
         } else {
-            status("%d core events were lost while the interface was busy", event->id);
+            status(aos_message(MSG_EVENTS_LOST), event->id);
         }
         break;
     case AOS_EVENT_SETTINGS:
@@ -1946,7 +1950,7 @@ static void on_event(const struct aos_core_event *event) {
                 show_error("%s", event->text);
             } else {
                 do_close_settings();
-                status("settings saved");
+                status(aos_message(MSG_SETTINGS_SAVED));
             }
         }
         break;
@@ -1997,7 +2001,7 @@ static IPTR do_rexx(int command, IPTR *args) {
         for (int i = 0; i < gui.account_count && n >= 0 && (size_t)n < sizeof(result); ++i) {
             aos_text_from_utf8(gui.accounts[i].identity, c, sizeof(c));
             n += snprintf(result + n, sizeof(result) - (size_t)n, "%s%s %s%s", i > 0 ? "|" : "", c,
-                          reg_name(gui.accounts[i].state), gui.accounts[i].is_default ? " default" : "");
+                          aos_english(reg_state_message(gui.accounts[i].state)), gui.accounts[i].is_default ? " default" : "");
         }
         if (gui.account_count == 0) {
             snprintf(result, sizeof(result), "none");
@@ -2031,13 +2035,13 @@ static IPTR do_rexx(int command, IPTR *args) {
     }
     case RX_STATUS: {
         const struct gui_account *account = default_account();
-        int n = snprintf(result, sizeof(result), "%s|port %d", account != NULL ? reg_name(account->state) : reg_name(-1),
+        int n = snprintf(result, sizeof(result), "%s|port %d", aos_english(reg_state_message(account != NULL ? account->state : -1)),
                          gui.sip_port);
         for (int i = 0; i < AOS_CORE_MAX_CALLS && n > 0 && (size_t)n < sizeof(result); ++i) {
             if (gui.calls[i].id != 0) {
                 aos_text_from_utf8(gui.calls[i].peer, c, sizeof(c));
                 n += snprintf(result + n, sizeof(result) - (size_t)n, "|call %d %s %s%s", gui.calls[i].id,
-                              call_state_name(gui.calls[i].state), c, gui.calls[i].video ? " video" : "");
+                              aos_english(call_state_message(gui.calls[i].state)), c, gui.calls[i].video ? " video" : "");
             }
         }
         break;
@@ -2076,6 +2080,19 @@ static IPTR do_rexx(int command, IPTR *args) {
 }
 
 /* clang-format off */
+HOOKPROTONH(broker_entry, IPTR, Object *app, CxMsg *msg) {
+    if (CxMsgType(msg) == CXM_COMMAND) {
+        switch (CxMsgID(msg)) {
+        case CXCMD_DISAPPEAR: set(app, MUIA_Application_Iconified, TRUE); break;
+        case CXCMD_APPEAR:
+            set(app, MUIA_Application_Iconified, FALSE);
+            set(gui.main_win, MUIA_Window_Open, TRUE);
+            break;
+        }
+    }
+    return 0;
+}
+
 HOOKPROTO(rexx_entry, IPTR, Object *app, IPTR *args) {
     return DoMethod(app, MUIM_Phone_Rexx, (IPTR)hook->h_Data, (IPTR)args);
 }
@@ -2129,10 +2146,12 @@ SDISPATCHER(phone_dispatcher) {
 
 /* ---- creation ---- */
 
-static Object *create_windows(void) {
+static Object *create_windows(struct DiskObject *icon) {
     Object *account_button, *settings_button, *call_button, *chat_button, *register_button, *unregister_button;
     Object *new_account_button, *remove_account_button, *use_account_button;
     Object *contacts_button;
+    const char *video_label = aos_label(MSG_VIDEO_BUTTON);
+    int video_key = video_label[0] == '_' ? tolower((unsigned char)video_label[1]) : 0;
 
     /* clang-format off */
     gui.main_win = WindowObject,
@@ -2140,26 +2159,26 @@ static Object *create_windows(void) {
         MUIA_Window_ID, MAKE_ID('A', 'P', 'M', 'W'),
         MUIA_Window_Width, MUIV_Window_Width_Screen(35),
         WindowContents, VGroup,
-            Child, HGroup, GroupFrameT("Account"),
+            Child, HGroup, GroupFrameT(aos_label(MSG_ACCOUNT)),
                 Child, gui.account_lamp = NewObject(gui.lamp_class->mcc_Class, NULL,
-                    AOS_LAMP_COLOUR, AOS_LAMP_RED, MUIA_ShortHelp, (IPTR)"no account",
+                    AOS_LAMP_COLOUR, AOS_LAMP_RED, MUIA_ShortHelp, (IPTR)aos_label(MSG_NO_ACCOUNT),
                 TAG_DONE),
                 Child, gui.account_text = TextObject, TextFrame, MUIA_Background, MUII_TextBack, MUIA_HorizWeight, 300,
-                    MUIA_Text_Contents, (IPTR)"no account",
+                    MUIA_Text_Contents, (IPTR)aos_label(MSG_NO_ACCOUNT),
                 End,
-                Child, account_button = SimpleButton("_Account..."),
-                Child, settings_button = SimpleButton("_Settings..."),
+                Child, account_button = SimpleButton(aos_label(MSG_ACCOUNT_BUTTON)),
+                Child, settings_button = SimpleButton(aos_label(MSG_SETTINGS_BUTTON)),
             End,
-            Child, HGroup, GroupFrameT("Address"),
+            Child, HGroup, GroupFrameT(aos_label(MSG_ADDRESS)),
                 Child, gui.address_str = StringObject, StringFrame, MUIA_HorizWeight, 300,
                     MUIA_String_MaxLen, AOS_CORE_ADDR_MAX,
                     MUIA_CycleChain, 1,
                 End,
-                Child, call_button = SimpleButton("_Call"),
-                Child, chat_button = SimpleButton("C_hat"),
-                Child, contacts_button = SimpleButton("C_ontacts..."),
+                Child, call_button = SimpleButton(aos_label(MSG_CALL_BUTTON)),
+                Child, chat_button = SimpleButton(aos_label(MSG_CHAT_BUTTON)),
+                Child, contacts_button = SimpleButton(aos_label(MSG_CONTACTS_BUTTON)),
             End,
-            Child, VGroup, GroupFrameT("Calls"),
+            Child, VGroup, GroupFrameT(aos_label(MSG_CALLS)),
                 Child, gui.calls_view = ListviewObject,
                     MUIA_Listview_List, gui.calls_list = ListObject,
                         InputListFrame,
@@ -2168,8 +2187,8 @@ static Object *create_windows(void) {
                     End,
                 End,
                 Child, HGroup,
-                    Child, gui.answer_button = SimpleButton("A_nswer"),
-                    Child, gui.hangup_button = SimpleButton("Hang _up"),
+                    Child, gui.answer_button = SimpleButton(aos_label(MSG_ANSWER_BUTTON_MAIN)),
+                    Child, gui.hangup_button = SimpleButton(aos_label(MSG_HANGUP_BUTTON_MAIN)),
                 End,
             End,
             Child, gui.status_text = TextObject, TextFrame, MUIA_Background, MUII_TextBack,
@@ -2179,11 +2198,11 @@ static Object *create_windows(void) {
     End;
 
     gui.account_win = WindowObject,
-        MUIA_Window_Title, (IPTR)"aos-phone: account",
+        MUIA_Window_Title, (IPTR)aos_label(MSG_ACCOUNT_TITLE),
         MUIA_Window_ID, MAKE_ID('A', 'P', 'A', 'C'),
         MUIA_Window_Width, MUIV_Window_Width_Screen(40),
         WindowContents, VGroup,
-            Child, VGroup, GroupFrameT("Accounts"),
+            Child, VGroup, GroupFrameT(aos_label(MSG_ACCOUNTS)),
                 Child, ListviewObject,
                     MUIA_Listview_List, gui.accounts_list = ListObject, InputListFrame,
                         MUIA_List_ConstructHook, MUIV_List_ConstructHook_String,
@@ -2192,48 +2211,44 @@ static Object *create_windows(void) {
                     MUIA_CycleChain, 1,
                 End,
                 Child, HGroup,
-                    Child, new_account_button = SimpleButton("_New"),
-                    Child, use_account_button = SimpleButton("Use for _calls"),
-                    Child, remove_account_button = SimpleButton("Re_move..."),
+                    Child, new_account_button = SimpleButton(aos_label(MSG_NEW_BUTTON)),
+                    Child, use_account_button = SimpleButton(aos_label(MSG_DEFAULT_ACCOUNT_BUTTON)),
+                    Child, remove_account_button = SimpleButton(aos_label(MSG_REMOVE_ACCOUNT_BUTTON)),
                 End,
             End,
             /* The fields hold the addresses without "sip:", which stands
                in front of them, and the identity gets its domain from the
                server. */
             Child, ColGroup(3),
-                Child, Label2("Server:"),
+                Child, Label2(aos_label(MSG_SERVER_LABEL)),
                 Child, Label2("sip:"),
                 Child, gui.server_str = StringObject, StringFrame,
                     MUIA_String_MaxLen, AOS_CORE_ADDR_MAX, MUIA_CycleChain, 1,
-                    MUIA_ShortHelp, (IPTR)"The SIP server of the account,\n"
-                                          "e.g. sip.linphone.org or 10.8.0.1:5060.",
+                    MUIA_ShortHelp, (IPTR)aos_label(MSG_SERVER_HELP),
                 End,
-                Child, Label2("Identity:"),
+                Child, Label2(aos_label(MSG_IDENTITY_LABEL)),
                 Child, Label2("sip:"),
                 Child, HGroup,
                     Child, gui.identity_str = StringObject, StringFrame,
                         MUIA_String_MaxLen, AOS_CORE_ADDR_MAX, MUIA_CycleChain, 1,
-                        MUIA_ShortHelp, (IPTR)"The user name of the account; the domain\n"
-                                              "comes from the server, as shown on the right.\n"
-                                              "An account in another domain: user@domain.",
+                        MUIA_ShortHelp, (IPTR)aos_label(MSG_IDENTITY_HELP),
                     End,
                     Child, gui.domain_text = TextObject,
                         MUIA_Frame, MUIV_Frame_String, MUIA_FramePhantomHoriz, TRUE,
                         MUIA_Text_SetMin, FALSE, MUIA_Text_Contents, (IPTR)"",
-                        MUIA_ShortHelp, (IPTR)"The domain the identity gets from the server.",
+                        MUIA_ShortHelp, (IPTR)aos_label(MSG_DOMAIN_HELP),
                     End,
                 End,
-                Child, Label2("Password:"),
+                Child, Label2(aos_label(MSG_PASSWORD_LABEL)),
                 Child, Label2(""),
                 Child, gui.password_str = StringObject, StringFrame,
                     MUIA_String_MaxLen, 128, MUIA_String_Secret, TRUE, MUIA_CycleChain, 1,
-                    MUIA_ShortHelp, (IPTR)"The password of the account. Left empty,\n"
-                                          "an account registered again keeps the saved one.",
+                    MUIA_ShortHelp, (IPTR)aos_label(MSG_PASSWORD_HELP),
                 End,
             End,
             Child, HGroup,
-                Child, register_button = SimpleButton("_Register"),
-                Child, unregister_button = SimpleButton("_Unregister"),
+                Child, register_button = SimpleButton(aos_label(MSG_REGISTER_BUTTON)),
+                Child, unregister_button = SimpleButton(aos_label(MSG_UNREGISTER_BUTTON)),
             End,
         End,
     End;
@@ -2247,19 +2262,19 @@ static Object *create_windows(void) {
             End,
             Child, HGroup,
                 Child, HSpace(0),
-                Child, gui.error_ok = SimpleButton("_OK"),
+                Child, gui.error_ok = SimpleButton(aos_label(MSG_OK_BUTTON)),
                 Child, HSpace(0),
             End,
         End,
     End;
 
     gui.call_win = WindowObject,
-        MUIA_Window_Title, (IPTR)"aos-phone: call",
+        MUIA_Window_Title, (IPTR)aos_label(MSG_CALL_TITLE),
         MUIA_Window_ID, MAKE_ID('A', 'P', 'C', 'L'),
         MUIA_Window_Width, MUIV_Window_Width_Screen(30),
         WindowContents, VGroup,
             Child, gui.call_peer_text = TextObject, TextFrame, MUIA_Background, MUII_TextBack,
-                MUIA_Text_PreParse, (IPTR)"\33c", MUIA_Text_Contents, (IPTR)"no call",
+                MUIA_Text_PreParse, (IPTR)"\33c", MUIA_Text_Contents, (IPTR)aos_label(MSG_NO_CALL),
             End,
             Child, HGroup,
                 Child, gui.ring_lamp = NewObject(gui.lamp_class->mcc_Class, NULL,
@@ -2275,19 +2290,19 @@ static Object *create_windows(void) {
                 Child, gui.preview_video = aos_video_area_new(gui.video_class, gui.surface, AOS_VIDEO_PREVIEW),
             End,
             Child, gui.mic_gauge = GaugeObject, GaugeFrame,
-                MUIA_Gauge_Horiz, TRUE, MUIA_Gauge_Max, 100, MUIA_Gauge_InfoText, (IPTR)"Microphone",
+                MUIA_Gauge_Horiz, TRUE, MUIA_Gauge_Max, 100, MUIA_Gauge_InfoText, (IPTR)aos_label(MSG_MICROPHONE),
             End,
             Child, gui.speaker_gauge = GaugeObject, GaugeFrame,
-                MUIA_Gauge_Horiz, TRUE, MUIA_Gauge_Max, 100, MUIA_Gauge_InfoText, (IPTR)"Speaker",
+                MUIA_Gauge_Horiz, TRUE, MUIA_Gauge_Max, 100, MUIA_Gauge_InfoText, (IPTR)aos_label(MSG_SPEAKER),
             End,
             Child, HGroup,
-                Child, gui.call_answer_button = SimpleButton("_Answer"),
+                Child, gui.call_answer_button = SimpleButton(aos_label(MSG_ANSWER_BUTTON)),
                 Child, gui.call_video_button = TextObject, ButtonFrame,
                     MUIA_Background, MUII_ButtonBack, MUIA_Font, MUIV_Font_Button,
-                    MUIA_Text_PreParse, (IPTR)"\33c", AOS_VIDEO_LABEL, MUIA_ControlChar, 'v',
+                    MUIA_Text_PreParse, (IPTR)"\33c", AOS_VIDEO_LABEL(video_label, video_key), MUIA_ControlChar, video_key,
                     MUIA_InputMode, MUIV_InputMode_Toggle, MUIA_Disabled, TRUE,
                 End,
-                Child, gui.call_hangup_button = SimpleButton("_Hang up"),
+                Child, gui.call_hangup_button = SimpleButton(aos_label(MSG_HANGUP_BUTTON)),
             End,
         End,
     End;
@@ -2299,6 +2314,8 @@ static Object *create_windows(void) {
         return NULL;
     }
 
+    gui.broker_hook.h_Entry = AOS_HOOKFUNC(HookEntry);
+    gui.broker_hook.h_SubEntry = AOS_HOOKFUNC(broker_entry);
     for (int i = 0; i < RX_COUNT; ++i) {
         gui.rexx_hooks[i].h_Entry = AOS_HOOKFUNC(HookEntry);
         gui.rexx_hooks[i].h_SubEntry = AOS_HOOKFUNC(rexx_entry);
@@ -2309,8 +2326,11 @@ static Object *create_windows(void) {
     Object *app = NewObject(gui.phone_class->mcc_Class, NULL,
         MUIA_Application_Title, (IPTR)"aos-phone",
         MUIA_Application_Version, (IPTR)"$VER: aos-phone " AOS_VERSION " (" AOS_VERSION_DATE ")",
-        MUIA_Application_Description, (IPTR)"SIP phone",
+        MUIA_Application_Description, (IPTR)aos_label(MSG_DESCRIPTION),
         MUIA_Application_Base, (IPTR)"AOSPHONE",
+        MUIA_Application_UseCommodities, TRUE,
+        MUIA_Application_BrokerHook, (IPTR)&gui.broker_hook,
+        MUIA_Application_DiskObject, (IPTR)icon,
         MUIA_Application_Commands, (IPTR)rexx_commands,
         SubWindow, (IPTR)gui.main_win,
         SubWindow, (IPTR)gui.account_win,
@@ -2358,9 +2378,9 @@ static Object *create_windows(void) {
     DoMethod(gui.call_win, MUIM_Notify, MUIA_Window_CloseRequest, TRUE, MUIV_Notify_Self, 3, MUIM_Set,
              MUIA_Window_Open, FALSE);
 
-    set(register_button, MUIA_ShortHelp, (IPTR) "Adds the account or updates it, and registers it.");
-    set(unregister_button, MUIA_ShortHelp, (IPTR) "Stops registering the account; it stays saved.");
-    set(settings_button, MUIA_ShortHelp, (IPTR) "Sound, encryption, video and network.");
+    set(register_button, MUIA_ShortHelp, (IPTR)aos_label(MSG_REGISTER_HELP));
+    set(unregister_button, MUIA_ShortHelp, (IPTR)aos_label(MSG_UNREGISTER_HELP));
+    set(settings_button, MUIA_ShortHelp, (IPTR)aos_label(MSG_SETTINGS_HELP));
 
     Object *cycle[] = {account_button, settings_button, call_button, chat_button, contacts_button, gui.answer_button, gui.hangup_button,
                        register_button, unregister_button, new_account_button, use_account_button,
@@ -2377,7 +2397,7 @@ static void video_notify(void *context) {
     Signal(gui.task, 1UL << gui.video_signal);
 }
 
-int aos_gui_create(const char *data_dir) {
+int aos_gui_create(const char *data_dir, struct DiskObject *icon) {
     gui.contacts.data_dir = data_dir;
     gui.task = FindTask(NULL);
     gui.signal = AllocSignal(-1);
@@ -2394,7 +2414,7 @@ int aos_gui_create(const char *data_dir) {
     gui.gif_class = aos_gif_class_create();
     gui.surface = aos_video_surface_create(video_notify, NULL);
     if (gui.phone_class == NULL || gui.video_class == NULL || gui.lamp_class == NULL || gui.surface == NULL ||
-        gui.chat_list_class == NULL || gui.gif_class == NULL || create_windows() == NULL) {
+        gui.chat_list_class == NULL || gui.gif_class == NULL || create_windows(icon) == NULL) {
         aos_gui_dispose();
         return -1;
     }

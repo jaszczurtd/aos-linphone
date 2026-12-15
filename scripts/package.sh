@@ -11,6 +11,7 @@
 #   aos-linphone/aos-phone(.info)       the phone and its icon
 #   aos-linphone/aos-phone-cmd          the ARexx command tool
 #   aos-linphone/aos-register           with -r: the registration test tool
+#   aos-linphone/Catalogs/...           translations for locale.library
 #   aos-linphone/share/...              belr grammars, ring tones, still picture
 #   aos-linphone/*.md, SOURCE.txt       documentation, licence, where the
 #                                       source of this build is
@@ -103,6 +104,12 @@ command -v zip >/dev/null 2>&1 || { echo "error: zip not found" >&2; exit 1; }
 
 files=("$build/aos-phone" "$build/aos-phone-cmd" "$build/aos-phone.info" "$build/aos-linphone.info"
        "$sounds/rings/oldphone-mono.wav" "$sounds/ringback.wav" "$prefix/share/images/nowebcamCIF.jpg")
+catalogs=()
+for source in "$repo"/apps/aos-phone/catalogs/*.ct; do
+    language=$(basename "$source" .ct)
+    catalogs+=("$build/Catalogs/$language/aos-phone.catalog")
+done
+files+=("${catalogs[@]}")
 [ -z "$register" ] || files+=("$register")
 for driver in "${drivers[@]}"; do
     case "$driver" in
@@ -192,6 +199,11 @@ without -debug hold the same build stripped."
     [ -z "$register" ] || put_binary "$register" "$d/aos-register"
     cp "$build/aos-phone.info" "$d/"
     cp "$build/aos-linphone.info" "$vstage/"
+    for catalog in "${catalogs[@]}"; do
+        language=$(basename "$(dirname "$catalog")")
+        mkdir -p "$d/Catalogs/$language"
+        cp "$catalog" "$d/Catalogs/$language/"
+    done
     cp "${grammars[@]}" "$d/share/belr/grammars/"
     cp "$sounds/rings/oldphone-mono.wav" "$d/share/sounds/linphone/rings/"
     cp "$sounds/ringback.wav" "$d/share/sounds/linphone/"

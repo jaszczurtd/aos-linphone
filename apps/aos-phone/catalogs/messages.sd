@@ -1,0 +1,3 @@
+##stringtype C
+##shortstrings
+AOS_MESSAGE(%i, %d, %s)

@@ -1,4 +1,5 @@
 #include "gif_player.h"
+#include "localization.h"
 #include "mui_compat.h"
 
 #include <cybergraphx/cybergraphics.h>
@@ -179,7 +180,7 @@ Object *aos_gif_window_new(struct MUI_CustomClass *player, Object *app, unsigned
     data->timer.ihn_Method = MUIM_Gif_Tick;
     /* clang-format off */
     Object *win = WindowObject,
-        MUIA_Window_Title, (IPTR)"GIF animation",
+        MUIA_Window_Title, (IPTR)aos_label(MSG_GIF_TITLE),
         WindowContents, area,
     End;
     /* clang-format on */

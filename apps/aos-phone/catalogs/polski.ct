@@ -1,0 +1,519 @@
+## version $VER: aos-phone.catalog 1.0
+## language polski
+## codeset 106
+;
+MSG_NO_ACCOUNT
+brak konta
+;
+MSG_NO_CALL
+brak połączenia
+;
+MSG_ACCOUNT
+Konto
+;
+MSG_ACCOUNTS
+Konta
+;
+MSG_ADDRESS
+Adres
+;
+MSG_ADDRESS_LABEL
+Adres:
+;
+MSG_CALLS
+Połączenia
+;
+MSG_ACCOUNT_BUTTON
+_Konto...
+;
+MSG_SETTINGS_BUTTON
+_Ustawienia...
+;
+MSG_CALL_BUTTON
+_Zadzwoń
+;
+MSG_CHAT_BUTTON
+C_zat
+;
+MSG_CONTACTS_BUTTON
+K_ontakty...
+;
+MSG_ANSWER_BUTTON_MAIN
+O_dbierz
+;
+MSG_ANSWER_BUTTON
+_Odbierz
+;
+MSG_HANGUP_BUTTON_MAIN
+R_ozłącz
+;
+MSG_HANGUP_BUTTON
+_Rozłącz
+;
+MSG_VIDEO_BUTTON
+_Wideo
+;
+MSG_ACCOUNT_TITLE
+aos-phone: konto
+;
+MSG_CALL_TITLE
+aos-phone: połączenie
+;
+MSG_NEW_BUTTON
+_Nowy
+;
+MSG_DEFAULT_ACCOUNT_BUTTON
+Użyj do _połączeń
+;
+MSG_REMOVE_ACCOUNT_BUTTON
+U_suń...
+;
+MSG_SERVER_LABEL
+Serwer:
+;
+MSG_IDENTITY_LABEL
+Identyfikator:
+;
+MSG_PASSWORD_LABEL
+Hasło:
+;
+MSG_SERVER_HELP
+Serwer SIP konta, np.\nsip.linphone.org lub 10.8.0.1:5060.
+;
+MSG_IDENTITY_HELP
+Nazwa użytkownika konta. Domena serwera jest\nwidoczna po prawej. Dla konta w innej domenie\nwpisz użytkownik@domena.
+;
+MSG_DOMAIN_HELP
+Domena identyfikatora pobrana z serwera.
+;
+MSG_PASSWORD_HELP
+Hasło konta. Jeśli pole jest puste, ponowna\nrejestracja użyje zapisanego hasła.
+;
+MSG_REGISTER_BUTTON
+_Zarejestruj
+;
+MSG_UNREGISTER_BUTTON
+_Wyrejestruj
+;
+MSG_OK_BUTTON
+_OK
+;
+MSG_OK
+OK
+;
+MSG_MICROPHONE
+Mikrofon
+;
+MSG_SPEAKER
+Głośnik
+;
+MSG_DESCRIPTION
+Telefon SIP
+;
+MSG_REGISTER_HELP
+Dodaje lub aktualizuje konto i je rejestruje.
+;
+MSG_UNREGISTER_HELP
+Wyrejestrowuje konto. Zapisane dane konta zostają zachowane.
+;
+MSG_SETTINGS_HELP
+Dźwięk, szyfrowanie, wideo i sieć.
+;
+MSG_REMOVE_CANCEL
+_Usuń|_Anuluj
+;
+MSG_REMOVE_ACCOUNT_PROMPT
+Usunąć konto\n%s?\n\nUstawienia konta i hasło zostaną usunięte.
+;
+MSG_CONTACTS
+Kontakty
+;
+MSG_REMOVE_CONTACT_PROMPT
+Usunąć %s z książki adresowej?
+;
+MSG_CONTACT_NAME
+Nazwa:
+;
+MSG_USE_ADDRESS_BUTTON
+Użyj _adresu
+;
+MSG_SAVE_BUTTON
+_Zapisz
+;
+MSG_REMOVE_CONTACT_BUTTON
+_Usuń...
+;
+MSG_EMOJI_INSERT
+Wstaw emoji
+;
+MSG_EMOJI_WINDOW
+Emoji
+;
+MSG_CHAT_TITLE
+Czat: %s
+;
+MSG_PLAY_GIF_BUTTON
+_Odtwórz GIF
+;
+MSG_SEND_BUTTON
+_Wyślij
+;
+MSG_GIF_TITLE
+Animacja GIF
+;
+MSG_SETTINGS_TITLE
+aos-phone: ustawienia
+;
+MSG_SOUND_TAB
+Dźwięk
+;
+MSG_VIDEO_TAB
+Wideo
+;
+MSG_NETWORK_TAB
+Sieć
+;
+MSG_ENCRYPTION_NONE
+Brak
+;
+MSG_DEVICE_NONE
+brak
+;
+MSG_AHI_UNIT
+Jednostka %d
+;
+MSG_AHI_UNIT_MODE
+Jednostka %d: %s
+;
+MSG_SPEAKER_LABEL
+Głośnik:
+;
+MSG_RINGTONE_LABEL
+Dzwonek:
+;
+MSG_MICROPHONE_LABEL
+Mikrofon:
+;
+MSG_MICROPHONE_GAIN
+Wzmocnienie mikrofonu:
+;
+MSG_MICROPHONE_GAIN_HELP
+Zmienia poziom dźwięku mikrofonu także podczas trwających rozmów.
+;
+MSG_SPEAKER_GAIN
+Wzmocnienie głośnika:
+;
+MSG_SPEAKER_GAIN_HELP
+Zmienia głośność odtwarzania także podczas trwających rozmów.
+;
+MSG_ECHO_CANCELLATION
+Redukcja echa:
+;
+MSG_AHI_PREFERENCES_HELP
+Ustawienia AHI określają tryb i wejście\nkażdej jednostki.
+;
+MSG_AHI_PREFERENCES_BUTTON
+Ustawienia _AHI...
+;
+MSG_MEDIA_ENCRYPTION
+Szyfrowanie mediów:
+;
+MSG_REQUIRE_ENCRYPTION
+Wymagaj szyfrowania:
+;
+MSG_SRTP_HELP
+Opcjonalne SRTP pozwala dzwonić do aplikacji\nLinphone, które wymagają szyfrowania, oraz\ndo telefonów bez obsługi SRTP.
+;
+MSG_CAMERA_LABEL
+Kamera:
+;
+MSG_START_VIDEO
+Rozpoczynaj z wideo:
+;
+MSG_VIDEO_LIMIT
+Limit odbioru wideo:
+;
+MSG_VIDEO_LIMIT_HELP
+Zgłaszana przepustowość, na podstawie której\nrozmówca dobiera rozmiar obrazu.
+;
+MSG_VIDEO_LIMIT_UNIT
+kbit/s; 0: bez limitu
+;
+MSG_SIP_PORT_LABEL
+Port SIP (UDP):
+;
+MSG_SIP_PORT_HELP
+Stały port ułatwia wywoływanie tego\nkomputera po adresie IP.
+;
+MSG_SIP_PORT_RANDOM
+0: losowy wolny port
+;
+MSG_STUN_SERVER
+Serwer STUN:
+;
+MSG_STUN_HELP
+Np. stun.linphone.org. Połączenia użyją ICE,\nco ułatwia przejście przez NAT. Puste pole wyłącza ICE.
+;
+MSG_LOCKED_HELP
+Wyszarzone ustawienia pochodzą z tooltypes lub\nargumentów uruchomienia. Nie są zapisywane.
+;
+MSG_CANCEL_BUTTON
+_Anuluj
+;
+MSG_CAPTURE_LOCKED
+Dla tego uruchomienia określone przez MICUNIT lub TESTSOUND.
+;
+MSG_ECHO_LOCKED
+Dla tego uruchomienia określone przez TESTSOUND.
+;
+MSG_CAMERA_LOCKED
+Dla tego uruchomienia określone przez CAMERA lub TESTVIDEO.
+;
+MSG_PORT_LOCKED
+Dla tego uruchomienia określone przez PORT.
+;
+MSG_STUN_LOCKED
+Dla tego uruchomienia określone przez STUN.
+;
+MSG_SAVE_SETTINGS_HELP
+Zapisuje ustawienia. Zmiana kamery nastąpi\npo zakończeniu bieżących połączeń.
+;
+MSG_REG_PROGRESS
+rejestracja
+;
+MSG_REG_OK
+zarejestrowano
+;
+MSG_REG_CLEARED
+wyrejestrowano
+;
+MSG_REG_FAILED
+rejestracja nieudana
+;
+MSG_REG_NONE
+nie zarejestrowano
+;
+MSG_CALL_INCOMING
+przychodzące
+;
+MSG_CALL_OUTGOING
+wywoływanie
+;
+MSG_CALL_RINGING
+dzwoni
+;
+MSG_CALL_CONNECTED
+połączono
+;
+MSG_CALL_PAUSED
+wstrzymane
+;
+MSG_CALL_ENDED
+zakończono
+;
+MSG_CALL_FAILED
+nieudane
+;
+MSG_CALL_UNKNOWN
+?
+;
+MSG_ACCOUNT_COUNT
+%s: %s (liczba kont: %d)
+;
+MSG_DEFAULT_SUFFIX
+, do połączeń
+;
+MSG_SERVER_LONG
+Adres serwera jest za długi.
+;
+MSG_ACCOUNT_NAME_REQUIRED
+Wpisz nazwę użytkownika konta,\nnp. alice.
+;
+MSG_SERVER_REQUIRED
+Wpisz serwer, np. sip.linphone.org.\nIdentyfikator przejmie jego domenę.
+;
+MSG_IDENTITY_LONG
+Identyfikator jest za długi.
+;
+MSG_BUSY
+silnik SIP jest zajęty. Spróbuj ponownie
+;
+MSG_REGISTERING_ACCOUNT
+rejestracja konta %s
+;
+MSG_PICK_REMOVE_ACCOUNT
+wybierz konto do usunięcia
+;
+MSG_REMOVING_ACCOUNT
+usuwanie konta %s
+;
+MSG_PICK_DEFAULT_ACCOUNT
+wybierz konto do wykonywania połączeń
+;
+MSG_ADDRESS_REQUIRED
+Wpisz adres SIP lub nazwę użytkownika w polu Adres.
+;
+MSG_CALLING_PEER
+wywoływanie %s
+;
+MSG_REQUESTING_VIDEO
+prośba o wideo
+;
+MSG_DISABLING_VIDEO
+wyłączanie wideo
+;
+MSG_EMOJI_OPEN_FAILED
+nie można otworzyć wyboru emoji
+;
+MSG_EMOJI_TOO_LONG
+wiadomość jest za długa, by wstawić emoji
+;
+MSG_CHAT_OPEN_FAILED
+nie można otworzyć okna czatu
+;
+MSG_GIF_SELECT_FIRST
+Najpierw wybierz GIF w czacie.
+;
+MSG_GIF_BUSY
+Silnik SIP jest zajęty. Spróbuj ponownie otworzyć GIF.
+;
+MSG_GIF_OPEN_FAILED
+Nie można otworzyć animacji GIF.
+;
+MSG_SEND_BUSY
+silnik SIP jest zajęty. Wiadomość nie została wysłana
+;
+MSG_CHAT_ME
+ja
+;
+MSG_MESSAGE_TOO_LONG
+wiadomość jest za długa do wysłania
+;
+MSG_CONTACTS_SAVE_FAILED
+Nie można zapisać książki adresowej.
+;
+MSG_CONTACT_TOO_LONG
+Nazwa lub adres kontaktu są za długie.
+;
+MSG_CONTACT_ADDRESS_REQUIRED
+Wpisz adres SIP lub nazwę użytkownika tego kontaktu.
+;
+MSG_CONTACTS_FULL
+Książka adresowa jest pełna.
+;
+MSG_PICK_REMOVE_CONTACT
+Wybierz kontakt do usunięcia.
+;
+MSG_PICK_USE_CONTACT
+Wybierz kontakt, którego adres chcesz użyć.
+;
+MSG_CONTACTS_READ_FAILED
+Nie można odczytać książki adresowej.
+;
+MSG_CONTACTS_OPEN_FAILED
+Nie można otworzyć książki adresowej.
+;
+MSG_SETTINGS_NOT_READY
+ustawienia będą dostępne po uruchomieniu silnika SIP
+;
+MSG_SETTINGS_OPEN_FAILED
+nie można otworzyć okna ustawień
+;
+MSG_SETTINGS_SAVING
+zapisywanie ustawień
+;
+MSG_AHI_PREFERENCES_FAILED
+nie można uruchomić ustawień AHI
+;
+MSG_AHI_PREFERENCES_NEXT
+ustawienia AHI dotyczą następnych połączeń. Otwórz ponownie to okno, by zobaczyć nowe tryby
+;
+MSG_CORE_START_FAILED
+silnik Linphone nie wystartował. Sprawdź sieć i PROGDIR:share
+;
+MSG_ACCOUNT_STATUS
+konto %s: %s%s%s
+;
+MSG_NO_REASON
+nie podano przyczyny
+;
+MSG_SERVER_UNREACHABLE
+serwer jest nieosiągalny
+;
+MSG_REGISTRATION_ERROR
+Nie udało się zarejestrować konta\n%s.\nPowód: %s.\n\nSprawdź serwer, nazwę użytkownika i hasło.
+;
+MSG_INCOMING_FROM
+połączenie przychodzące od %s
+;
+MSG_VIDEO_WITH
+wideo %s w połączeniu z %s
+;
+MSG_VIDEO_ON
+włączone
+;
+MSG_VIDEO_OFF
+wyłączone
+;
+MSG_CONNECTED_WITH
+połączono z %s%s
+;
+MSG_WITH_VIDEO
+, z wideo
+;
+MSG_CALL_RESULT
+połączenie z %s: %s%s%s
+;
+MSG_LAST_MESSAGE_FAILED
+ostatnia wiadomość nie została dostarczona
+;
+MSG_RECORDING_CALL
+nagrywanie połączenia %d do %s
+;
+MSG_SNAPSHOT_CALL
+zrzut obrazu z połączenia %d w %s
+;
+MSG_ACCOUNT_CANNOT_REGISTER
+Nie można zarejestrować konta\n%s.\nPowód: %s.
+;
+MSG_SETTINGS_SAVE_UNCONFIRMED
+nie udało się potwierdzić zapisu ustawień
+;
+MSG_EVENTS_LOST
+pominięto zdarzenia silnika SIP (%d), gdy interfejs był zajęty
+;
+MSG_SETTINGS_SAVED
+ustawienia zapisane
+;
+MSG_SETTINGS_WINDOW_GONE
+okno ustawień zostało zamknięte
+;
+MSG_SRTP_REQUIRED
+Wybierz SRTP, zanim włączysz wymaganie szyfrowania.
+;
+MSG_VIDEO_LIMIT_INVALID
+Wpisz limit odbioru wideo w kbit/s.\nWpisz 0, aby zdjąć limit.
+;
+MSG_SIP_PORT_INVALID
+Wpisz port SIP od 1 do 65535\nlub 0, aby wybrać losowy wolny port.
+;
+MSG_STUN_HAS_BLANKS
+Nazwa serwera STUN nie może zawierać spacji.
+;
+MSG_PORT_ARGUMENT_INVALID
+PORT musi mieć wartość od 1 do 65535 lub 0 dla losowego wolnego portu
+;
+MSG_VIDEO_SIZE_INVALID
+TESTVIDEOSIZE wymaga formatu <szerokość>x<wysokość>, np. 320x240
+;
+MSG_MICUNIT_INVALID
+MICUNIT musi wskazywać jednostkę AHI od 0 do 3
+;
+MSG_NO_NETWORK
+brak sieci: bsdsocket.library jest niedostępna
+;
+MSG_NO_INTERFACE
+nie można utworzyć interfejsu
+;
+MSG_NO_CORE_THREAD
+nie można uruchomić wątku silnika SIP

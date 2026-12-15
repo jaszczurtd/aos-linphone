@@ -8,8 +8,11 @@
 #ifndef AOS_PHONE_GUI_H
 #define AOS_PHONE_GUI_H
 
-/* Creates the application and opens the main window. Returns 0, or -1. */
-int aos_gui_create(const char *data_dir);
+struct DiskObject;
+
+/* Creates the application and opens the main window. Returns 0, or -1.
+   The optional icon is borrowed until aos_gui_dispose(). */
+int aos_gui_create(const char *data_dir, struct DiskObject *icon);
 
 /* Runs the interface until the user quits or the task gets Ctrl-C. */
 void aos_gui_run(void);
