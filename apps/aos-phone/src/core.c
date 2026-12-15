@@ -22,6 +22,7 @@
 #include <linphone/core.h>
 #include <linphone/factory.h>
 
+#include <arpa/inet.h>
 #include <limits.h>
 #include <math.h>
 #include <netdb.h>
@@ -828,6 +829,34 @@ static void do_set_default(const struct command *cmd) {
 
 static LinphoneMediaDirection call_audio_direction(void);
 
+/* Liblinphone guesses its primary contact using a public destination.
+   A direct IPv4 call can have a route to the peer without a default route. */
+static void set_direct_call_from(LinphoneCallParams *params, const LinphoneAddress *destination) {
+    CORE_THREAD_ONLY();
+    if (linphone_core_get_account_list(g.core) != NULL || !linphone_core_get_guess_hostname(g.core)) {
+        return;
+    }
+    const char *host = linphone_address_get_domain(destination);
+    struct in_addr peer;
+    if (host == NULL || inet_pton(AF_INET, host, &peer) != 1) {
+        return;
+    }
+    char source[AOS_NET_ADDRSTRLEN];
+    if (bctbx_get_local_ip_for(AF_INET, host, linphone_address_get_port(destination), source, sizeof(source)) != 0) {
+        return;
+    }
+    LinphoneAddress *from = linphone_core_get_primary_contact_address(g.core);
+    if (from == NULL) {
+        return;
+    }
+    if (linphone_address_set_domain(from, source) == 0) {
+        char *header = linphone_address_as_string(from);
+        linphone_call_params_set_from_header(params, header);
+        bctbx_free(header);
+    }
+    linphone_address_unref(from);
+}
+
 static void do_call(const struct command *cmd) {
     CORE_THREAD_ONLY();
     LinphoneMediaDirection audio_direction = call_audio_direction();
@@ -840,6 +869,9 @@ static void do_call(const struct command *cmd) {
         return;
     }
     LinphoneCallParams *params = create_params(NULL, audio_direction);
+    if (params != NULL) {
+        set_direct_call_from(params, address);
+    }
     if (params == NULL || linphone_core_invite_address_with_params(g.core, address, params) == NULL) {
         push_error("the call could not be started");
     }
