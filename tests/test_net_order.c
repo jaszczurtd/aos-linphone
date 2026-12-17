@@ -72,7 +72,7 @@ static void check_order(void) {
     AOS_CHECK(same_order(two, link_local, 2), "addresses all on the local network keep their order");
 }
 
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__amigaos4__)
 static void check_local_networks(void) {
     struct aos_net_v4net nets[32];
     int n = aos_net_local_v4nets(nets, 32);
@@ -94,7 +94,7 @@ static void check_local_networks(void) {
 
 int main(void) {
     check_order();
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__amigaos4__)
     AOS_CHECK(aos_net_status() == 0, "bsdsocket.library opened before main()");
     if (aos_net_status() == 0) {
         check_local_networks();

@@ -8,7 +8,7 @@ library behind the Linphone apps on other platforms.
 
 The phone runs on AROS x86_64 and on MorphOS. AROS is where development
 started and where it gets the most testing; MorphOS has so far been tried
-under emulation only. AmigaOS 3.x and AmigaOS 4 come next, and
+under emulation only. AmigaOS 4 comes next, then AmigaOS 3.x, and
 [PORTS.md](PORTS.md) describes where those ports stand.
 
 [![Linphone on AROS](https://img.youtube.com/vi/AVFQHunTeqQ/hqdefault.jpg)](https://www.youtube.com/watch?v=AVFQHunTeqQ)

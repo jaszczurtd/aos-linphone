@@ -1,15 +1,16 @@
 /*
  * iconv.h - character set conversion for AROS, implemented by libaoscompat.
  * On MorphOS the system iconv.library (GNU libiconv) converts, through
- * functions of libaoscompat that set errno, which the library does not.
+ * functions of libaoscompat that set errno, which the library does not. On
+ * AmigaOS 4 newlib converts.
  *
- * Converts between UTF-8, US-ASCII, ISO-8859-1 and any 8-bit character set
- * known to codesets.library. The name "unknown", which nl_langinfo(CODESET)
- * of posixc returns, and an empty name both mean the system code page
- * (the default codeset of codesets.library). Other multi-byte encodings
- * (UTF-16, UTF-32, UCS-2...) are not supported. A "//TRANSLIT" suffix on
- * the target replaces characters it cannot represent with '?'; "//IGNORE"
- * drops them and skips invalid input bytes.
+ * The AROS functions convert between UTF-8, US-ASCII, ISO-8859-1 and any
+ * 8-bit character set known to codesets.library. The name "unknown", which
+ * nl_langinfo(CODESET) of posixc returns, and an empty name both mean the
+ * system code page (the default codeset of codesets.library). Other
+ * multi-byte encodings (UTF-16, UTF-32, UCS-2...) are not supported. A
+ * "//TRANSLIT" suffix on the target replaces characters it cannot
+ * represent with '?'; "//IGNORE" drops them and skips invalid input bytes.
  */
 #ifdef __MORPHOS__
 #include_next <iconv.h>
@@ -33,6 +34,17 @@ int aos_iconv_close(iconv_t cd);
 #define iconv       aos_iconv
 #define iconv_close aos_iconv_close
 #endif /* AOS_ICONV_MORPHOS_H */
+#elif defined(__amigaos4__)
+#include_next <iconv.h>
+#ifndef AOS_ICONV_AMIGAOS4_H
+#define AOS_ICONV_AMIGAOS4_H
+/* newlib declares iconv() with the input as const char **; POSIX has
+   char **, which C++ callers pass. */
+static inline size_t aos_iconv(iconv_t cd, char **inbuf, size_t *inleft, char **outbuf, size_t *outleft) {
+    return iconv(cd, (const char **)inbuf, inleft, outbuf, outleft);
+}
+#define iconv aos_iconv
+#endif /* AOS_ICONV_AMIGAOS4_H */
 #else
 
 #ifndef AOS_ICONV_H
@@ -87,4 +99,4 @@ int iconv_close(iconv_t cd);
 
 #endif /* AOS_ICONV_H */
 
-#endif /* __MORPHOS__ */
+#endif /* __MORPHOS__, __amigaos4__ */

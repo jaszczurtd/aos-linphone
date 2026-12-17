@@ -33,7 +33,8 @@ static void aos_pipe_close(int fd) {
     }
 }
 
-/* libnix declares pipe(int *), posixc pipe(int [2]). */
+/* libnix declares pipe(int *), posixc pipe(int [2]), and so does
+   compat_amigaos4.h for newlib, which has no pipe(). */
 #ifdef __MORPHOS__
 int pipe(int *fds) {
 #else

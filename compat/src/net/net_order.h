@@ -37,7 +37,7 @@ struct aos_net_v4net {
  */
 void aos_net_order_on_link(struct aos_gai_addr *addrs, int count, const struct aos_net_v4net *nets, int n);
 
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__amigaos4__)
 /**
  * @brief Copies the IPv4 networks of the interfaces that are up, the
  *        loopback included.

@@ -1,5 +1,6 @@
 /*
- * aos_compat.h - POSIX view of the AROS and MorphOS network APIs.
+ * aos_compat.h - POSIX view of the AROS, MorphOS and AmigaOS 4 network
+ * APIs.
  *
  * Every translation unit that calls socket functions through libaosnet,
  * including the whole linphone stack, is compiled with this header forced
@@ -10,11 +11,12 @@
  * The system SDKs declare the bsdsocket.library calls their own way: AROS
  * in <clib/bsdsocket_protos.h> without extern "C", with AROS types and with
  * select() and inet_ntoa() macros, MorphOS libnix as inline calls on a
- * global SocketBase in <proto/socket.h>. The system part of this header
- * (aos/compat_aros.h, aos/compat_morphos.h) blocks them, fixes the feature
- * environment and adds what the system headers lack; the common part
- * declares the calls as plain POSIX functions with C linkage, which
- * libaosnet implements. Types and constants come from the system headers
+ * global SocketBase in <proto/socket.h>, AmigaOS 4 newlib as functions of
+ * newlib.library with sockets of its own. The system part of this header
+ * (aos/compat_aros.h, aos/compat_morphos.h, aos/compat_amigaos4.h) blocks
+ * them, fixes the feature environment and adds what the system headers
+ * lack; the common part declares the calls as plain POSIX functions with
+ * C linkage, which libaosnet implements. Types and constants come from the system headers
  * where they exist, so structure layouts match on both sides.
  *
  * The header holds declarations only, so that code compiled against it does
@@ -33,8 +35,10 @@
 #include "aos/compat_aros.h"
 #elif defined(__MORPHOS__)
 #include "aos/compat_morphos.h"
+#elif defined(__amigaos4__)
+#include "aos/compat_amigaos4.h"
 #else
-#error "aos_compat.h is for AROS and MorphOS targets only"
+#error "aos_compat.h is for AROS, MorphOS and AmigaOS 4 targets only"
 #endif
 
 #ifdef __cplusplus
@@ -84,8 +88,8 @@ const char *gai_strerror(int errcode);
    malloc(). liblinphone calls it when $HOME is not set. */
 char *get_current_dir_name(void);
 
-/* BSD function from libaoscompat, missing in posixc: the page size.
-   mediastreamer2 uses it for aligned buffers. */
+/* BSD function from libaoscompat, missing in posixc and newlib: the page
+   size. mediastreamer2 uses it for aligned buffers. */
 int getpagesize(void);
 
 #ifdef __cplusplus

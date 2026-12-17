@@ -1,10 +1,10 @@
 # Ports to other Amiga systems
 
 aos-linphone runs on AROS x86_64 and on MorphOS. The aim is every Amiga
-system, so AmigaOS 3.x on 68k processors and AmigaOS 4 come next. This
-document describes the state of the MorphOS port and collects what we know
-about the others as of November 2026: what carries over from AROS, what
-blocks each system, and the order we plan to take.
+system, so AmigaOS 4 comes next and AmigaOS 3.x on 68k processors after
+it. This document describes the state of the MorphOS port and collects what
+we know about the others as of November 2026: what carries over from AROS,
+what blocks each system, and the order we plan to take.
 Statements marked *(checked)* were verified in code, headers or a test run;
 *(estimate)* marks our own judgement.
 
@@ -20,8 +20,8 @@ Statements marked *(checked)* were verified in code, headers or a test run;
 | Emulation | QEMU `pegasos2` boots MorphOS 3.21 *(checked)* | WinUAE, FS-UAE, Amiberry (JIT) | QEMU `pegasos2`, `amigaone`, `sam460ex` |
 | Verdict | runs in QEMU; real hardware untested | doable for JIT emulators and fast accelerators, not for a real 68060. WarpOS/PowerUp is possible, but quite complicated | doable, camera through `usb2` only |
 
-Order: MorphOS first (running), then AmigaOS 3.x for emulators and fast
-accelerators, then AmigaOS 4.
+Order: MorphOS first (running), then AmigaOS 4, then AmigaOS 3.x for
+emulators and fast accelerators.
 
 ## Why AROS was the easy start
 
@@ -87,7 +87,8 @@ pattern.
   (`src/net/<system>/`, `src/misc/<system>/`, `include/aos/compat_<system>.h`):
   socket calls, name resolution, `close`/`read`/`write` on sockets where the
   C library does not pass them on, and, on 68k, `clock_gettime` and an
-  entropy source.
+  entropy source. MorphOS and AmigaOS 4 share the socket code in
+  `src/net/mapped/`.
 - The GUI uses the `SDI_hook.h` macros for hooks and dispatchers
   (`apps/aos-phone/sdi/`), which cover all systems, and `mui_compat.h` for
   the few differences between Zune and MUI. The MUI classes it uses exist
@@ -319,9 +320,16 @@ library bases and the errno hook: the same model as on AROS. Toolchains
 older than September 2026 had a memory corruption in
 `condition_variable::wait_for` with clib4. clib4's `getaddrinfo` rejects
 some flags, so our layer would call Roadshow directly.
+`scripts/build-amigaos4-toolchain.sh` builds adtools GCC 11.5 with SDK
+54.25. The newlib of that SDK has `clock_gettime` and pthreads, but no
+`poll` and no `nanosleep`; C++ threads need `-athread=native` *(checked)*.
+The compatibility layer and its tests build with this newlib; nothing has
+run on AmigaOS 4 yet.
 
 **Network.** The socket library is Roadshow, with full `getaddrinfo` since
-version 4.351; no IPv6.
+version 4.351; no IPv6. Like MorphOS it numbers sockets like files, so the
+layer shares the MorphOS socket, wait and resolver code, which resolves
+names with `gethostbyname` of every Roadshow release.
 
 **USB: a different stack.** AmigaOS 4 has its own USB stack, not Poseidon,
 so the AROS camera class does not carry over without rewriting its USB
@@ -348,12 +356,14 @@ GUI on `SDI_hook.h`, and the MorphOS port with its network backend, SDK,
 phone, `uvc.class` and xHCI driver. On MorphOS, sound cards and a USB
 camera on real hardware remain untested. Next:
 
-1. AmigaOS 3.x for JIT emulators and fast accelerators: self-built GCC with
+1. AmigaOS 4.1 Final Edition, tested in QEMU `pegasos2`: adtools with SDK
+   54.25 and the network backend on the Roadshow socket interface build;
+   next come tests in the emulator, the SDK and the programs, and the
+   camera later, through `usb2video.device` or the system's own USB stack.
+2. AmigaOS 3.x for JIT emulators and fast accelerators: self-built GCC with
    threads and newlib, a Roadshow network backend, codec measurements; later,
    optionally, the media computation on the PowerPC of WarpOS or PowerUP
    boards.
-2. AmigaOS 4: adtools with clib4, a network backend on its socket interface,
-   camera through `usb2video.device`.
 
 ## Sources
 

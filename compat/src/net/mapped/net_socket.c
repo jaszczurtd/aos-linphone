@@ -1,11 +1,12 @@
 /*
  * POSIX socket calls on libaosnet socket numbers: each finds the calling
- * thread's NetStack descriptor of the socket (net_fd.c) and calls NetStack.
+ * thread's stack descriptor of the socket (net_fd.c of the system) and
+ * calls the stack.
  *
- * NetStack has no IPv6: socket(AF_INET6) fails with EAFNOSUPPORT. It also
- * ignores MSG_DONTWAIT (context_MorphOS/003); for a blocking socket the
- * flag is done here by checking readiness with a zero-timeout WaitSelect()
- * first.
+ * Neither stack has IPv6: socket(AF_INET6) fails with EAFNOSUPPORT.
+ * NetStack ignores MSG_DONTWAIT (context_MorphOS/003); for a blocking
+ * socket the flag is done here, on both systems, by checking readiness
+ * with a zero-timeout WaitSelect() first.
  */
 #include "net_internal.h"
 

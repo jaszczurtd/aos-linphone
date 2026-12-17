@@ -9,7 +9,7 @@
  * preferences are in ENV:sys/net/resolv.conf as "NAMESERVER <address>"
  * lines, which is all aos_net_dns_servers() can report.
  */
-#include "net_internal.h"
+#include "../mapped/net_internal.h"
 
 #include "aos/net.h"
 

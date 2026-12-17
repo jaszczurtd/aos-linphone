@@ -6,7 +6,7 @@ index 7f56e6fc1a6..db8cd071fc7 100644
  #ifdef HAVE_STATIC_MSWEBRTC
  extern "C" void libmswebrtc_init(MSFactory *factory);
  #endif
-+#if defined(__AROS__) || defined(__MORPHOS__)
++#if defined(__AROS__) || defined(__MORPHOS__) || defined(__amigaos4__)
 +/* Defined by a program that has devices of its own (sound cards, cameras,
 +   filters): called with each new factory, before the core reads its sound
 +   and video settings, so that saved device choices find these devices.
@@ -21,7 +21,7 @@ index 7f56e6fc1a6..db8cd071fc7 100644
  #ifdef HAVE_STATIC_MSWEBRTC
  		libmswebrtc_init(lc->factory);
 +#endif
-+#if defined(__AROS__) || defined(__MORPHOS__)
++#if defined(__AROS__) || defined(__MORPHOS__) || defined(__amigaos4__)
 +		if (aos_ms_factory_init != NULL) aos_ms_factory_init(lc->factory);
  #endif
  	}

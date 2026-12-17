@@ -2,8 +2,8 @@
  * select() and poll() over WaitSelect().
  *
  * The sets and entries hold libaosnet socket numbers; WaitSelect() gets the
- * calling thread's NetStack descriptors of the same sockets (net_fd.c),
- * which are below the 256 of the task's descriptor table. Only sockets can
+ * calling thread's stack descriptors of the same sockets (net_fd.c), which
+ * are below the 256 of the descriptor table. Only sockets can
  * be waited on: select() fails with EBADF on any other descriptor, poll()
  * reports it as POLLNVAL. With no descriptors, both sleep for the timeout
  * (ortp's timer uses select() this way).

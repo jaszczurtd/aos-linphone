@@ -2,8 +2,8 @@
  * libaoscompat: iconv() as bctoolbox's charconv uses it (system code page
  * from nl_langinfo(CODESET) to UTF-8 and back), the dlopen() and
  * backtrace() stubs, setpriority(), and the entropy source of mbedtls.
- * On MorphOS iconv() is the system
- * iconv.library (GNU libiconv); the checks of choices made by the AROS
+ * On MorphOS iconv() is the system iconv.library (GNU libiconv), on
+ * AmigaOS 4 the one of newlib; the checks of choices made by the AROS
  * implementation run on AROS only.
  */
 #include "aos_test.h"

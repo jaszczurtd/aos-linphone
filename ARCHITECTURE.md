@@ -101,12 +101,12 @@ bottom row up.
 |---|---|
 | `compat/` | compatibility layer: `libaosnet` and `libaoscompat` |
 | `tests/` | tests of the layer, run on AROS and MorphOS |
-| `cmake/` | CMake toolchain files and platform descriptions for AROS x86_64 and MorphOS |
+| `cmake/` | CMake toolchain files and platform descriptions for AROS x86_64, MorphOS and AmigaOS 4 |
 | `third_party/linphone-sdk` | upstream linphone-sdk, pinned as a submodule |
 | `patches/` | source changes applied to the submodule, and the GCC patches of the MorphOS toolchain, see [patches/README.md](patches/README.md) |
 | `deps/` | ports of the libraries the SDK needs: jsoncpp, speex, libxml2, mbedtls, libsrtp, opus, libvpx, libyuv, libjpeg-turbo |
 | `sdk/` | SDK build settings and documentation |
-| `scripts/` | `build-sdk.sh`, which builds and installs everything above, `package.sh`, which packs the programs (and the MorphOS drivers), `build-release.sh`, which does both and builds the programs in between, `build-morphos-toolchain.sh`, which builds the MorphOS cross toolchain, and `cpd.sh`, which looks for copied code (see [CONTRIBUTING.md](CONTRIBUTING.md)) |
+| `scripts/` | `build-sdk.sh`, which builds and installs everything above, `package.sh`, which packs the programs (and the MorphOS drivers), `build-release.sh`, which does both and builds the programs in between, `build-morphos-toolchain.sh` and `build-amigaos4-toolchain.sh`, which build the MorphOS and AmigaOS 4 cross toolchains, and `cpd.sh`, which looks for copied code (see [CONTRIBUTING.md](CONTRIBUTING.md)) |
 | `devices/` | devices for mediastreamer2: the AHI sound card, the camera, the video display, the Mire test camera, and the sources: the AHI microphone, the VHI cameras and raw files |
 | `apps/aos-register/` | SIP registration test program, see [its README](apps/aos-register/README.md) |
 | `apps/aos-phone/` | the SIP client with a Zune (AROS) or MUI (MorphOS) interface, see [its README](apps/aos-phone/README.md) |
@@ -141,6 +141,15 @@ directory is `<work dir>/pkg/gg`; configure with
 `-DMORPHOS_TOOLCHAIN_DIR=<work dir>/pkg/gg`. The script header tells what
 it downloads and how long it takes. The SDK it installs may not be
 distributed separately, so keep the toolchain to yourself.
+
+For AmigaOS 4, `scripts/build-amigaos4-toolchain.sh <work dir>` also builds
+the cross toolchain without root: GCC 11.5 and binutils 2.40 with the adtools
+patches, the C libraries newlib, clib2 and clib4, and the AmigaOS 4.1 SDK
+54.25, all in `<work dir>/cross`. Configure with
+`-DCMAKE_TOOLCHAIN_FILE=cmake/amigaos4-ppc.cmake` and
+`-DAMIGAOS4_TOOLCHAIN_DIR=<work dir>/cross`. The layer and its tests build;
+the SDK and the programs do not yet ([PORTS.md](PORTS.md)). The SDK is
+copyright Hyperion Entertainment, so this toolchain stays with you too.
 
 The whole SDK, with the layer, the libraries from `deps/` and the patched
 linphone stack, is built by `scripts/build-sdk.sh`; see
@@ -377,6 +386,29 @@ the C library, so the backend differs:
   registration goes to `atexit()` through a trampoline of its own, so static
   destructors keep their place among the other exit handlers.
   `tests/test_cxx_runtime.cpp` checks both.
+
+### AmigaOS 4
+
+`cmake/amigaos4-ppc.cmake` builds the layer with newlib, the pthreads of
+the SDK and the native thread model of libstdc++ (`-athread=native`). It
+has not run on AmigaOS 4 yet. Roadshow has IPv4 only and numbers its
+sockets like the files of newlib, so the backend shares its socket,
+`select()`/`poll()` and resolver code with MorphOS (`compat/src/net/mapped/`):
+
+- bsdsocket.library is opened before `main()` and its base shared by all
+  threads, as on AROS, so all threads see the same socket descriptors.
+  libaosnet gives them numbers of its own, from 512.
+- newlib keeps `close()`, `read()`, `write()`, `fcntl()` and `ioctl()` for
+  its own files, so programs are linked with
+  `-Wl,--wrap=close,--wrap=read,--wrap=write,--wrap=fcntl,--wrap=ioctl,-u,__wrap_close`.
+- Name resolution, `MSG_DONTWAIT` and the order of addresses work as on
+  MorphOS. `aos_net_dns_servers()` lists the servers Roadshow knows,
+  including the ones from DHCP.
+- `iconv()` and `nl_langinfo()` come from newlib. libaoscompat adds
+  `nanosleep()` and `getpagesize()`, which newlib lacks, and mbedtls takes
+  its entropy from timer.device.
+- C++ code is built with `-fuse-cxa-atexit`, as on MorphOS. newlib has
+  `__cxa_atexit()`; libaoscompat provides `__dso_handle`.
 
 ## Known limitations of AROS
 

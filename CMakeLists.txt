@@ -2,11 +2,12 @@ cmake_minimum_required(VERSION 3.16)
 
 project(aos-linphone LANGUAGES C CXX)
 
-if(NOT CMAKE_SYSTEM_NAME MATCHES "^(AROS|MorphOS)$")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(AROS|MorphOS|AmigaOS4)$")
     message(FATAL_ERROR
-        "aos-linphone targets AROS and MorphOS; configure with "
-        "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/aros-x86_64.cmake "
-        "or ${CMAKE_CURRENT_SOURCE_DIR}/cmake/morphos-ppc.cmake")
+        "aos-linphone targets AROS, MorphOS and AmigaOS 4; configure with "
+        "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/aros-x86_64.cmake, "
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/morphos-ppc.cmake "
+        "or ${CMAKE_CURRENT_SOURCE_DIR}/cmake/amigaos4-ppc.cmake")
 endif()
 
 set(CMAKE_C_STANDARD 11)

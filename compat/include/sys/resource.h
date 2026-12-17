@@ -1,7 +1,7 @@
 /*
  * sys/resource.h - adds the process priority calls to the C library header
- * (posixc declares them as not implemented; libnix declares them without
- * an implementation). libaoscompat provides them.
+ * (posixc declares them as not implemented, libnix without an
+ * implementation, newlib not at all). libaoscompat provides them.
  *
  * Exec task priorities are not nice values, and raising one starves every
  * task below it, so setpriority() refuses with EPERM. Threads change their
@@ -16,6 +16,12 @@
 #ifdef __MORPHOS__
 /* The libnix header uses struct timeval without declaring it. */
 #include <sys/time.h>
+#endif
+
+#ifdef __amigaos4__
+#include <stdint.h>
+/* POSIX type that newlib does not define. */
+typedef uint32_t id_t;
 #endif
 
 /* struct rlimit, getrlimit(), getrusage() and the rest come from the C

@@ -9,7 +9,7 @@
  * and Errno() per task, so each call works on the calling thread's own
  * descriptors.
  */
-#include "net_internal.h"
+#include "../mapped/net_internal.h"
 
 #include <exec/types.h>
 #include <pthread.h>

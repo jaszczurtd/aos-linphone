@@ -1,11 +1,12 @@
 /*
- * Address conversion and name resolution for MorphOS.
+ * Address conversion and name resolution for MorphOS and AmigaOS 4.
  *
- * NetStack has the AmiTCP database calls only (gethostbyname(),
- * gethostbyaddr(), getservbyname(), getservbyport()), which return data in
- * the library base that every thread shares; they are called under one
- * lock and their results copied at once. getaddrinfo() and getnameinfo()
- * are built on them. NetStack has no IPv6, but IPv6 literals are converted
+ * getaddrinfo() and getnameinfo() are built on the AmiTCP database calls
+ * (gethostbyname(), gethostbyaddr(), getservbyname(), getservbyport()):
+ * NetStack has no others, and every Roadshow release has them, unlike its
+ * own getaddrinfo(). They return data in the library base that every
+ * thread shares; they are called under one lock and their results copied
+ * at once. Neither stack has IPv6, but IPv6 literals are converted
  * (inet_pton(), inet_ntop(), numeric getaddrinfo()), since the linphone
  * stack parses addresses with these functions; such addresses cannot be
  * used with a socket. The addresses of a host name on a network of this
@@ -24,7 +25,7 @@
 #include <sys/ioctl.h>
 #include <sys/sockio.h>
 
-/* Declared by compat_morphos.h. */
+/* Declared by aos/compat_amitcp.h. */
 const struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
 const struct in6_addr in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
 
@@ -412,9 +413,11 @@ static int aos_gai_port(const char *service, int socktype, int flags, int *err) 
     return result;
 }
 
-/* Fills addrs with the addresses of node; returns their number (0 or more)
-   or a negative EAI_* code. canon receives the canonical name when asked. */
-static int aos_gai_lookup(const char *node, int flags, struct aos_gai_addr *addrs, char *canon, size_t canon_size) {
+/* Fills addrs with the addresses of node; returns their number (0 or more),
+   or -1 with *err set to an EAI_* code, whose sign depends on the system.
+   canon receives the canonical name when asked. */
+static int aos_gai_lookup(const char *node, int flags, struct aos_gai_addr *addrs, char *canon, size_t canon_size,
+                          int *err) {
     if (node == NULL) {
         int passive = (flags & AI_PASSIVE) != 0;
         addrs[0].family = AF_INET;
@@ -435,16 +438,18 @@ static int aos_gai_lookup(const char *node, int flags, struct aos_gai_addr *addr
         return 1;
     }
     if (flags & AI_NUMERICHOST) {
-        return -EAI_NONAME;
+        *err = EAI_NONAME;
+        return -1;
     }
 
     int herr = 0, count = 0;
     aos_ns_db_lock();
     struct hostent *h = aos_ns_gethostbyname(node, &herr);
     if (h != NULL && h->h_addrtype == AF_INET && h->h_length == 4) {
-        for (char **p = h->h_addr_list; *p != NULL && count < AOS_GAI_MAX_ADDRS; ++p) {
+        /* Indexed: the list holds char * with libnix, __BYTE * with newlib. */
+        while (h->h_addr_list[count] != NULL && count < AOS_GAI_MAX_ADDRS) {
             addrs[count].family = AF_INET;
-            memcpy(addrs[count].addr, *p, 4);
+            memcpy(addrs[count].addr, h->h_addr_list[count], 4);
             ++count;
         }
         if (canon != NULL && h->h_name != NULL) {
@@ -453,7 +458,8 @@ static int aos_gai_lookup(const char *node, int flags, struct aos_gai_addr *addr
     }
     aos_ns_db_unlock();
     if (h == NULL) {
-        return -aos_gai_herr(herr);
+        *err = aos_gai_herr(herr);
+        return -1;
     }
     if (count > 1) {
         struct aos_net_v4net nets[AOS_IFCONF_ENTRIES];
@@ -538,9 +544,9 @@ int getaddrinfo(const char *node, const char *service, const struct addrinfo *hi
 
     struct aos_gai_addr addrs[AOS_GAI_MAX_ADDRS];
     char canon[256] = "";
-    int count = aos_gai_lookup(node, flags, addrs, (flags & AI_CANONNAME) ? canon : NULL, sizeof(canon));
+    int count = aos_gai_lookup(node, flags, addrs, (flags & AI_CANONNAME) ? canon : NULL, sizeof(canon), &err);
     if (count < 0) {
-        return -count;
+        return err;
     }
 
     /* Socket types: the one asked for, or stream and datagram. */

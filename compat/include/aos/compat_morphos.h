@@ -5,9 +5,8 @@
  * libnix turns the bsdsocket.library calls into inline functions on a
  * global SocketBase (<proto/socket.h>, which <sys/socket.h> includes), and
  * its headers predate much of the POSIX socket API. This part blocks the
- * inline calls and adds the missing types and constants. The NetStack has
- * no IPv6: its types are here so that code using them compiles, and
- * libaosnet rejects AF_INET6.
+ * inline calls and adds the missing types and constants, some of them
+ * through aos/compat_amitcp.h, which AmigaOS 4 shares.
  */
 #ifndef AOS_COMPAT_MORPHOS_H
 #define AOS_COMPAT_MORPHOS_H
@@ -44,10 +43,8 @@
 #include <sys/time.h>
 #include <sys/select.h>
 #include <sys/uio.h>
-/* struct msghdr of libnix has caddr_t (char *) members where POSIX has
-   void *, and code that assigns a struct sockaddr * to them does not
-   compile. The libnix structure is renamed here and replaced below by one
-   with the same layout. */
+/* struct msghdr of libnix has caddr_t members: renamed here and replaced
+   by the one of aos/compat_amitcp.h. */
 #define msghdr aos_libnix_msghdr
 #include <sys/socket.h>
 #undef msghdr
@@ -85,109 +82,11 @@ typedef uint32_t id_t;
 /* Sockets never raise signals on MorphOS, so the flag has nothing to do. */
 #define MSG_NOSIGNAL 0
 
-struct msghdr {
-    void *msg_name;
-    socklen_t msg_namelen;
-    struct iovec *msg_iov;
-    unsigned int msg_iovlen;
-    void *msg_control;
-    socklen_t msg_controllen;
-    int msg_flags;
-};
-
-/* Control messages: CMSG_NXTHDR() of libnix uses ALIGN() without defining
-   it and does arithmetic on msg_control; CMSG_SPACE() and CMSG_LEN() are
-   missing. */
-#ifndef ALIGN
-#define ALIGN(p) (((unsigned long)(p) + 3UL) & ~3UL)
-#endif
-#undef CMSG_NXTHDR
-#define CMSG_NXTHDR(mhdr, cmsg)                                    \
-    (((char *)(cmsg) + (cmsg)->cmsg_len + sizeof(struct cmsghdr) > \
-      (char *)(mhdr)->msg_control + (mhdr)->msg_controllen)        \
-         ? (struct cmsghdr *)NULL                                  \
-         : (struct cmsghdr *)((char *)(cmsg) + ALIGN((cmsg)->cmsg_len)))
-#define CMSG_SPACE(len) (ALIGN(sizeof(struct cmsghdr)) + ALIGN(len))
-#define CMSG_LEN(len)   (ALIGN(sizeof(struct cmsghdr)) + (len))
-
 #ifndef alloca
 #define alloca(size) __builtin_alloca(size)
 #endif
 
-/* IPv6, with the BSD structure layout of the other socket addresses and
-   the FreeBSD values; AF_INET6 is above the libnix AF_MAX. */
-#define AF_INET6 28
-#undef AF_MAX
-#define AF_MAX              29 /* tables indexed by family (belle-sip dns.c) */
-#define PF_INET6            AF_INET6
-#define IPPROTO_IPV6        41
-#define INET6_ADDRSTRLEN    46
-#define IPV6_UNICAST_HOPS   4
-#define IPV6_MULTICAST_IF   9
-#define IPV6_MULTICAST_HOPS 10
-#define IPV6_MULTICAST_LOOP 11
-#define IPV6_JOIN_GROUP     12
-#define IPV6_LEAVE_GROUP    13
-#define IPV6_V6ONLY         27
-#define IPV6_RECVPKTINFO    36
-
-struct in6_addr {
-    union {
-        uint8_t u6_addr8[16];
-        uint16_t u6_addr16[8];
-        uint32_t u6_addr32[4];
-    } u6_addr;
-};
-#define s6_addr   u6_addr.u6_addr8
-#define s6_addr16 u6_addr.u6_addr16
-#define s6_addr32 u6_addr.u6_addr32
-
-struct sockaddr_in6 {
-    uint8_t sin6_len;
-    sa_family_t sin6_family;
-    in_port_t sin6_port;
-    uint32_t sin6_flowinfo;
-    struct in6_addr sin6_addr;
-    uint32_t sin6_scope_id;
-};
-
-struct ipv6_mreq {
-    struct in6_addr ipv6mr_multiaddr;
-    unsigned int ipv6mr_interface;
-};
-
-struct sockaddr_storage {
-    uint8_t ss_len;
-    sa_family_t ss_family;
-    char ss_pad1[6];
-    int64_t ss_align;
-    char ss_pad2[112];
-};
-
-#define IN6ADDR_ANY_INIT                                       \
-    {                                                          \
-        {                                                      \
-            { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } \
-        }                                                      \
-    }
-#define IN6ADDR_LOOPBACK_INIT                                  \
-    {                                                          \
-        {                                                      \
-            { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 } \
-        }                                                      \
-    }
-
-#define IN6_IS_ADDR_UNSPECIFIED(a)                                                 \
-    ((a)->s6_addr32[0] == 0 && (a)->s6_addr32[1] == 0 && (a)->s6_addr32[2] == 0 && \
-     (a)->s6_addr32[3] == 0)
-#define IN6_IS_ADDR_LOOPBACK(a)                                                    \
-    ((a)->s6_addr32[0] == 0 && (a)->s6_addr32[1] == 0 && (a)->s6_addr32[2] == 0 && \
-     (a)->s6_addr32[3] == htonl(1))
-#define IN6_IS_ADDR_V4MAPPED(a) \
-    ((a)->s6_addr32[0] == 0 && (a)->s6_addr32[1] == 0 && (a)->s6_addr32[2] == htonl(0xffff))
-#define IN6_IS_ADDR_MULTICAST(a) ((a)->s6_addr[0] == 0xff)
-#define IN6_IS_ADDR_LINKLOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0x80)
-#define IN6_IS_ADDR_SITELOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0xc0)
+#include "aos/compat_amitcp.h"
 
 /* getaddrinfo() and getnameinfo(), which aos_compat.h declares. */
 struct addrinfo {
@@ -244,10 +143,6 @@ struct tm;
 char *strptime(const char *s, const char *format, struct tm *tm);
 long aos_timezone(void);
 #define timezone (aos_timezone())
-
-/* Defined by libaosnet. */
-extern const struct in6_addr in6addr_any;
-extern const struct in6_addr in6addr_loopback;
 
 #ifdef __cplusplus
 }
