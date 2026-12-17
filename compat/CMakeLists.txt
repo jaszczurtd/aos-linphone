@@ -50,7 +50,7 @@ else()
         src/misc/morphos/time.c)
 endif()
 
-add_library(aosnet STATIC src/net/net_pipe.c ${AOS_NET_SYSTEM_SOURCES})
+add_library(aosnet STATIC src/net/net_order.c src/net/net_pipe.c ${AOS_NET_SYSTEM_SOURCES})
 target_include_directories(aosnet PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)

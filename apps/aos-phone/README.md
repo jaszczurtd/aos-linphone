@@ -385,6 +385,7 @@ tests on AROS.
 | `tests/test_settings.c` | tests of the settings as text, run on AROS and MorphOS |
 | `tests/test_chat_text.c` | tests of the chat text and emoji conversions |
 | `tests/test_dns.c` | tests of name resolution with `getaddrinfo()` and the resolver of belle-sip, run on AROS and MorphOS |
+| `tests/test_direct_from.c` | tests of the local address in From of messages and calls without an account, run on AROS and MorphOS |
 | `tests/test_https.c` | tests of HTTPS through belle-sip's HTTP client (TCP, TLS, certificate check), run on AROS and MorphOS |
 | `../../devices/source.h` | the interface of the sources a camera or microphone takes its data from |
 | `../../devices/ahi/` | the AHI sound cards for mediastreamer2, one per unit, and the audio modes the AHI preferences give the units, shared with other programs |

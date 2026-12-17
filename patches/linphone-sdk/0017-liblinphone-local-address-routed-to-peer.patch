@@ -1,0 +1,107 @@
+diff --git a/liblinphone/coreapi/linphonecore.c b/liblinphone/coreapi/linphonecore.c
+--- a/liblinphone/coreapi/linphonecore.c
++++ b/liblinphone/coreapi/linphonecore.c
+@@ -3943,7 +3943,14 @@
+ 	}
+ 	linphone_core_get_local_ip(lc, AF_UNSPEC, NULL, tmp);
+ 	if (strcmp(tmp, "127.0.0.1") == 0 || strcmp(tmp, "::1") == 0) {
+-		ms_warning("Local loopback network only !");
++		/* Without a default route, a link-local (zeroconf) address still reaches the peers on the same link.
++		 * The guess is still redone on each use, so a default route found later replaces it. */
++		char link_local[LINPHONE_IPADDR_SIZE];
++		if (linphone_core_get_local_ip_for(AF_INET, "169.254.0.1", link_local) == 0 &&
++		    strncmp(link_local, "169.254.", 8) == 0) {
++			ms_message("No default route, using the link-local address %s", link_local);
++			strncpy(tmp, link_local, sizeof(tmp));
++		} else ms_warning("Local loopback network only !");
+ 		lc->sip_conf.loopback_only = TRUE;
+ 	} else lc->sip_conf.loopback_only = FALSE;
+ 	linphone_address_set_domain(url, tmp);
+@@ -5099,10 +5106,14 @@
+ 		from = linphone_account_params_get_identity(account_params);
+ 	}
+ 
+-	/* if no account or no identity defined for this account, default to primary contact*/
+-	if (from == nullptr) from = linphone_core_get_primary_contact(lc);
+-
+-	parsed_url2 = linphone_address_new(from);
++	/* if no account or no identity defined for this account, default to primary contact, with the local address
++	 * routed to the callee when it is an IP address */
++	if (from == nullptr)
++		parsed_url2 = L_GET_CPP_PTR_FROM_C_OBJECT(lc)
++		                  ->getPrimaryContactAddressFor(LinphonePrivate::Address::getSharedFromThis(addr))
++		                  .clone()
++		                  ->toC();
++	else parsed_url2 = linphone_address_new(from);
+ 
+ 	cp = _linphone_call_params_copy(params);
+ 	if (!linphone_call_params_has_avpf_enabled_been_set(cp)) {
+diff --git a/liblinphone/src/core/core-chat-room.cpp b/liblinphone/src/core/core-chat-room.cpp
+--- a/liblinphone/src/core/core-chat-room.cpp
++++ b/liblinphone/src/core/core-chat-room.cpp
+@@ -88,8 +88,7 @@
+ 		localAddress = (withGruu && account->getContactAddress()) ? account->getContactAddress()
+ 		                                                          : account->getAccountParams()->getIdentityAddress();
+ 	} else {
+-		LinphoneCore *cCore = getCCore();
+-		localAddress = Address::create(linphone_core_get_primary_contact(cCore));
++		localAddress = Address::create(q->getPrimaryContactAddressFor(peerAddress));
+ 	}
+ 	return localAddress;
+ }
+@@ -415,7 +414,8 @@
+ 	}
+ 
+ 	const std::shared_ptr<const Address> localAddr =
+-	    account ? account->getAccountParams()->getIdentityAddress() : getDefaultLocalAddress(nullptr, false);
++	    account ? account->getAccountParams()->getIdentityAddress()
++	            : getDefaultLocalAddress(participants.size() == 1 ? participants.front() : nullptr, false);
+ 
+ 	shared_ptr<AbstractChatRoom> chatRoom;
+ 	if (chatRoomParameters->getChatParams()->getBackend() == ChatParams::Backend::FlexisipChat) {
+diff --git a/liblinphone/src/core/core.cpp b/liblinphone/src/core/core.cpp
+--- a/liblinphone/src/core/core.cpp
++++ b/liblinphone/src/core/core.cpp
+@@ -3997,6 +3997,30 @@
+ 	return Address(linphone_core_get_primary_contact(getCCore()));
+ }
+ 
++// The guessed primary contact holds the local address routed to a public host. Without a default route it is
++// the loopback address, though a peer on the local network is reachable: use the address routed to the peer.
++Address Core::getPrimaryContactAddressFor(const std::shared_ptr<const Address> &peer) const {
++	Address contact = getPrimaryContactAddress();
++	if (!peer || !linphone_core_get_guess_hostname(getCCore())) return contact;
++
++	const std::string host = peer->getDomain();
++	struct addrinfo hints {};
++	hints.ai_family = AF_UNSPEC;
++	hints.ai_socktype = SOCK_DGRAM;
++	hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
++	struct addrinfo *res = nullptr;
++	if (host.empty() || bctbx_getaddrinfo(host.c_str(), "5060", &hints, &res) != 0 || !res) return contact;
++	int family = static_cast<int>(res->ai_family);
++	bctbx_freeaddrinfo(res);
++
++	char local[LINPHONE_IPADDR_SIZE];
++	int port = peer->getPort();
++	if ((family == AF_INET || family == AF_INET6) &&
++	    bctbx_get_local_ip_for(family, host.c_str(), port > 0 ? port : 5060, local, sizeof(local)) == 0)
++		contact.setDomain(local);
++	return contact;
++}
++
+ Address Core::getIdentityAddress() const {
+ 	auto account = getDefaultAccount();
+ 	if (account) return *account->getAccountParams()->getIdentityAddress();
+diff --git a/liblinphone/src/core/core.h b/liblinphone/src/core/core.h
+--- a/liblinphone/src/core/core.h
++++ b/liblinphone/src/core/core.h
+@@ -512,6 +512,8 @@
+ 	void releaseAccounts();
+ 	const bctbx_list_t *getProxyConfigList() const;
+ 	Address getPrimaryContactAddress() const;
++	// The primary contact with the local address routed to the peer, when the peer's host is an IP address.
++	Address getPrimaryContactAddressFor(const std::shared_ptr<const Address> &peer) const;
+ 	Address getIdentityAddress() const;
+ 
+ 	// ---------------------------------------------------------------------------

@@ -156,6 +156,13 @@ if(BUILD_TESTING)
     target_compile_options(test_dns PRIVATE ${AOS_PHONE_WARNINGS})
     target_link_libraries(test_dns PRIVATE liblinphone)
     set_target_properties(test_dns PROPERTIES LINKER_LANGUAGE CXX)
+    # The local address in From of direct messages and calls (no account),
+    # routed to a peer given by its IP address.
+    add_executable(test_direct_from tests/test_direct_from.c)
+    target_include_directories(test_direct_from PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+    target_compile_options(test_direct_from PRIVATE ${AOS_PHONE_WARNINGS})
+    target_link_libraries(test_direct_from PRIVATE liblinphone)
+    set_target_properties(test_direct_from PROPERTIES LINKER_LANGUAGE CXX)
     # HTTPS through belle-sip's HTTP client (TCP, TLS, certificate check),
     # which liblinphone's account services use; needs the internet and
     # share/linphone/rootca.pem next to the program.
@@ -184,6 +191,7 @@ if(BUILD_TESTING)
             add_test(NAME test_hw_sources COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_hw_sources>)
         endif()
         add_test(NAME test_dns COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_dns>)
+        add_test(NAME test_direct_from COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_direct_from>)
         add_test(NAME test_https COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:test_https>)
     endif()
 endif()

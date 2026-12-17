@@ -106,7 +106,7 @@ bottom row up.
 | `patches/` | source changes applied to the submodule, and the GCC patches of the MorphOS toolchain, see [patches/README.md](patches/README.md) |
 | `deps/` | ports of the libraries the SDK needs: jsoncpp, speex, libxml2, mbedtls, libsrtp, opus, libvpx, libyuv, libjpeg-turbo |
 | `sdk/` | SDK build settings and documentation |
-| `scripts/` | `build-sdk.sh`, which builds and installs everything above, `package.sh`, which packs the programs (and the MorphOS drivers), `build-release.sh`, which does both and builds the programs in between, and `build-morphos-toolchain.sh`, which builds the MorphOS cross toolchain |
+| `scripts/` | `build-sdk.sh`, which builds and installs everything above, `package.sh`, which packs the programs (and the MorphOS drivers), `build-release.sh`, which does both and builds the programs in between, `build-morphos-toolchain.sh`, which builds the MorphOS cross toolchain, and `cpd.sh`, which looks for copied code (see [CONTRIBUTING.md](CONTRIBUTING.md)) |
 | `devices/` | devices for mediastreamer2: the AHI sound card, the camera, the video display, the Mire test camera, and the sources: the AHI microphone, the VHI cameras and raw files |
 | `apps/aos-register/` | SIP registration test program, see [its README](apps/aos-register/README.md) |
 | `apps/aos-phone/` | the SIP client with a Zune (AROS) or MUI (MorphOS) interface, see [its README](apps/aos-phone/README.md) |
@@ -170,6 +170,14 @@ The network tests need AROSTCP running with a configured interface.
 configuration. `test_dns` (in `apps/aos-phone/tests`) resolves real names,
 `sip.linphone.org` by default, with `getaddrinfo()` and with the resolver of
 belle-sip (A and SRV records), so its DNS server has to reach the internet.
+Its optional third argument names a host of the local link (`name.local`),
+which belle-sip then has to resolve through mDNS; the fourth, a name without
+a domain that only mDNS knows (as `name.local`), which belle-sip has to try
+under `.local`. Both need a system that asks mDNS, such as AROS with `mdnsd`;
+the MorphOS network stack does not. `test_direct_from` runs a
+linphone core without an account and checks the From of a message and of
+a call to a peer on 127.0.0.1; it fails without patch 0017 only when the
+system has a default route.
 `test_https` fetches `https://subscribe.linphone.org/api/ping` through
 belle-sip's HTTP client, the one liblinphone's account services use, and
 checks the certificate against `share/linphone/rootca.pem`, which has to lie
@@ -348,10 +356,16 @@ the C library, so the backend differs:
   it.
 - Names are resolved with `gethostbyname()`, IPv4 only. IPv6 sockets fail
   with `EAFNOSUPPORT`; IPv6 address strings are still converted.
+- `getaddrinfo()` puts the addresses of a name that lie on a network of
+  this computer first, as glibc does. The network stack accepts `connect()`
+  of a UDP socket to an address it has no route to and fails only when
+  sending, so belle-sip cannot skip such an address and would stop at it.
+  This happens without a default route, when a name also has addresses on
+  other networks.
 - `aos_net_dns_servers()` lists only the servers set by hand
   (`ENV:sys/net/resolv.conf`): the network stack does not report the ones
   it got from DHCP. Without them, belle-sip resolves addresses with
-  `getaddrinfo()`, see [sdk/README.md](sdk/README.md#morphos).
+  `getaddrinfo()`, see [sdk/README.md](sdk/README.md#configuration).
 - `iconv()` uses the system iconv.library through functions that set
   `errno`, which the library does not. `nl_langinfo(CODESET)` names the
   character set of the user's locale, and mbedtls takes its entropy from

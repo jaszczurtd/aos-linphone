@@ -107,6 +107,20 @@ SIP and RTP ports. ICE (option `STUN`) helps only the media find a way, not
 the call itself. Start the phone with a fixed `PORT` (for example 5060) so
 the other side knows where to call.
 
+In a local network the other phone can also be called by its host name:
+`sip:<name>@<host>.local:<port>`, or `sip:<name>@<host>:<port>`, which the
+phone tries as `<host>.local` when nothing else knows the name. On AROS the
+network stack finds the address through mDNS (the `mdnsd` service). The
+MorphOS network stack does not ask mDNS, so there such a name works only when
+the DNS server knows it.
+
+The other side answers a message at the address the phone sends as its
+own. Given an IP address, the phone sends the local address that reaches
+it. Given a name, it sends the address that reaches the internet, or the
+link-local one (169.254.x.x) on a network without a router. On a network
+with addresses of its own but no router, call the other phone by its IP
+address so that it can answer.
+
 ### Asterisk
 
 The tests used Asterisk 20 with PJSIP. The endpoints allowed G.711

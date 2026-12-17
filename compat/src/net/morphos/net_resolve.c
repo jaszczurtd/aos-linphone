@@ -8,15 +8,21 @@
  * are built on them. NetStack has no IPv6, but IPv6 literals are converted
  * (inet_pton(), inet_ntop(), numeric getaddrinfo()), since the linphone
  * stack parses addresses with these functions; such addresses cannot be
- * used with a socket.
+ * used with a socket. The addresses of a host name on a network of this
+ * computer come first (net_order.h).
  */
 #include "net_internal.h"
 
+#include "../net_order.h"
+
 #include <ctype.h>
+#include <net/if.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/sockio.h>
 
 /* Declared by compat_morphos.h. */
 const struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
@@ -304,10 +310,60 @@ const char *inet_ntop(int af, const void *src, char *dst, socklen_t size) {
 
 #define AOS_GAI_MAX_ADDRS 16
 
-struct aos_gai_addr {
-    int family;
-    unsigned char addr[16];
-};
+/* Interfaces SIOCGIFCONF can report, at least one entry each. */
+#define AOS_IFCONF_ENTRIES 32
+
+int aos_net_local_v4nets(struct aos_net_v4net *nets, int max) {
+    int fd = aos_ns_socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    union {
+        struct ifreq req;
+        char bytes[AOS_IFCONF_ENTRIES * sizeof(struct ifreq)];
+    } buf;
+    struct ifconf ifc;
+    ifc.ifc_len = sizeof(buf);
+    ifc.ifc_buf = buf.bytes;
+    if (aos_ns_ioctl(fd, SIOCGIFCONF, &ifc) < 0) {
+        int err = errno;
+        aos_ns_close(fd);
+        errno = err;
+        return -1;
+    }
+    int n = 0;
+    /* An entry holds the name and an address of its own length, at least
+       a struct sockaddr (4.4BSD layout). */
+    int off = 0;
+    while (n < max && off + IFNAMSIZ + (int)sizeof(struct sockaddr) <= ifc.ifc_len) {
+        struct ifreq entry;
+        memcpy(&entry, buf.bytes + off, sizeof(entry));
+        size_t sa_len = entry.ifr_addr.sa_len;
+        off += IFNAMSIZ + (int)(sa_len > sizeof(struct sockaddr) ? sa_len : sizeof(struct sockaddr));
+        if (entry.ifr_addr.sa_family != AF_INET) {
+            continue;
+        }
+        struct sockaddr_in addr;
+        memcpy(&addr, &entry.ifr_addr, sizeof(addr));
+        struct ifreq req;
+        memset(&req, 0, sizeof(req));
+        memcpy(req.ifr_name, entry.ifr_name, IFNAMSIZ);
+        if (aos_ns_ioctl(fd, SIOCGIFFLAGS, &req) < 0 || !(req.ifr_flags & IFF_UP)) {
+            continue;
+        }
+        memset(&req.ifr_ifru, 0, sizeof(req.ifr_ifru));
+        if (aos_ns_ioctl(fd, SIOCGIFNETMASK, &req) < 0) {
+            continue;
+        }
+        struct sockaddr_in mask;
+        memcpy(&mask, &req.ifr_addr, sizeof(mask));
+        nets[n].addr = addr.sin_addr.s_addr;
+        nets[n].mask = mask.sin_addr.s_addr;
+        ++n;
+    }
+    aos_ns_close(fd);
+    return n;
+}
 
 /* One result entry with its address; the canonical name, when any, follows
    the first entry. */
@@ -398,6 +454,13 @@ static int aos_gai_lookup(const char *node, int flags, struct aos_gai_addr *addr
     aos_ns_db_unlock();
     if (h == NULL) {
         return -aos_gai_herr(herr);
+    }
+    if (count > 1) {
+        struct aos_net_v4net nets[AOS_IFCONF_ENTRIES];
+        int n = aos_net_local_v4nets(nets, AOS_IFCONF_ENTRIES);
+        if (n > 0) {
+            aos_net_order_on_link(addrs, count, nets, n);
+        }
     }
     return count;
 }

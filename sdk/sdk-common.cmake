@@ -22,7 +22,13 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "")
 # compatibility libraries. A system file may set CMAKE_<LANG>_FLAGS and
 # CMAKE_<LANG>_STANDARD_LIBRARIES before including this one; the first
 # value of a cache entry wins.
-set(_aos_cflags "-I${AOS_PREFIX}/include -include ${AOS_PREFIX}/include/aos_compat.h")
+#
+# belle-sip resolves addresses also with getaddrinfo() in a thread
+# (USE_GETADDRINFO_FALLBACK): alone when no DNS server is known, for example
+# on a zeroconf network or on MorphOS, whose network stack does not report
+# the servers it got from DHCP; always for the names of the local link
+# (name.local), which the system resolver asks mDNS for.
+set(_aos_cflags "-I${AOS_PREFIX}/include -include ${AOS_PREFIX}/include/aos_compat.h -DUSE_GETADDRINFO_FALLBACK")
 set(CMAKE_C_FLAGS "${_aos_cflags}" CACHE STRING "")
 set(CMAKE_CXX_FLAGS "${_aos_cflags}" CACHE STRING "")
 set(_aos_libs "-L${AOS_PREFIX}/lib -laosnet -laoscompat -lpthread")

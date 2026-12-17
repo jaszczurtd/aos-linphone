@@ -1,0 +1,71 @@
+diff --git a/belle-sip/src/belle_sip_resolver.c b/belle-sip/src/belle_sip_resolver.c
+--- a/belle-sip/src/belle_sip_resolver.c
++++ b/belle-sip/src/belle_sip_resolver.c
+@@ -872,6 +872,13 @@ static int resolver_process_data(belle_sip_simple_resolver_context_t *ctx, unsig
+ 	return BELLE_SIP_CONTINUE;
+ }
+ 
++#if defined(USE_GETADDRINFO_FALLBACK)
++/* A host name without a domain: no dot, and not an IPv6 literal. */
++static int is_bare_name(const char *name) {
++	return name[0] != '\0' && strchr(name, '.') == NULL && strchr(name, ':') == NULL;
++}
++#endif
++
+ #if defined(USE_GETADDRINFO_FALLBACK) || defined(HAVE_MDNS)
+ static void *_resolver_getaddrinfo_thread(void *ptr) {
+ 	belle_sip_simple_resolver_context_t *ctx = (belle_sip_simple_resolver_context_t *)ptr;
+@@ -886,6 +893,17 @@ static void *_resolver_getaddrinfo_thread(void *ptr) {
+ 	hints.ai_flags = AI_NUMERICSERV;
+ 	hints.ai_protocol = strstr(ctx->name, "udp") ? IPPROTO_UDP : IPPROTO_TCP;
+ 	err = getaddrinfo(ctx->name, serv, &hints, &res);
++#if defined(USE_GETADDRINFO_FALLBACK)
++	if (err != 0 && !ctx->getaddrinfo_cancelled && is_bare_name(ctx->name)) {
++		/* Hosts of a zeroconf network go by a name without a domain, which mDNS knows under .local. */
++		char *local = belle_sip_strdup_printf("%s.local", ctx->name);
++		belle_sip_message("getaddrinfo DNS resolution of %s failed: %s, trying %s", ctx->name, gai_strerror(err),
++		                  local);
++		res = NULL;
++		err = getaddrinfo(local, serv, &hints, &res);
++		belle_sip_free(local);
++	}
++#endif
+ 	if (err != 0) {
+ 		belle_sip_error("getaddrinfo DNS resolution of %s failed: %s", ctx->name, gai_strerror(err));
+ 	} else if (!ctx->getaddrinfo_cancelled) {
+@@ -935,7 +953,7 @@ static void _resolver_getaddrinfo_start(belle_sip_simple_resolver_context_t *ctx
+ }
+ #endif
+ 
+-#ifdef HAVE_MDNS
++#if defined(HAVE_MDNS) || defined(USE_GETADDRINFO_FALLBACK)
+ static int is_mdns_query(const char *name) {
+ 	const char *suffix;
+ 	char *tmp = NULL;
+@@ -950,7 +968,7 @@ static int is_mdns_query(const char *name) {
+ 
+ 	/* Check if name ends with .local to determine if we'll use multicast DNS or not */
+ 	suffix = strrchr(name, '.');
+-	ret = suffix && strcmp(suffix, ".local") == 0;
++	ret = suffix && strcasecmp(suffix, ".local") == 0;
+ 	if (tmp) belle_sip_free(tmp);
+ 	return ret;
+ }
+@@ -1356,6 +1374,17 @@ static int _resolver_start_query(belle_sip_simple_resolver_context_t *ctx) {
+ 		                             BELLE_SIP_RESOLVER_CONTEXT(ctx));
+ 		return 0;
+ 	}
++#if defined(USE_GETADDRINFO_FALLBACK)
++	if (is_mdns_query(ctx->name)) {
++		/* A DNS server does not know the names of the local link; the system resolver asks mDNS for them.
++		 * There is no DNS-SD browsing for SRV records: the caller falls back to the address record. */
++		if (ctx->type != DNS_T_A && ctx->type != DNS_T_AAAA) return -1;
++		belle_sip_message("%s: resolving the local name [%s] with getaddrinfo()", __FUNCTION__, ctx->name);
++		ctx->not_using_dns_socket = TRUE;
++		_resolver_getaddrinfo_start(ctx);
++		return 0;
++	}
++#endif
+ #ifdef HAVE_DNS_SERVICE
+ 	if (ctx->base.use_dns_service == TRUE) {
+ 		// Take a ref on the context so we are sure it will still exists when the notify is called

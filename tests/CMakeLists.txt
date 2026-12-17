@@ -13,6 +13,7 @@ set(AOS_TESTS
     test_net_socket.c
     test_net_resolve.c
     test_net_wait.c
+    test_net_order.c
     test_compat.c
     test_cxx_names.cpp
     test_cxx_runtime.cpp
@@ -22,6 +23,10 @@ foreach(source IN LISTS AOS_TESTS)
     get_filename_component(name "${source}" NAME_WE)
     add_executable(${name} ${source})
     target_link_libraries(${name} PRIVATE aosnet aoscompat aos_warnings pthread)
+    if(name STREQUAL "test_net_order")
+        # The private header of libaosnet with the function under test
+        target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/compat/src/net)
+    endif()
     if(AOS_TEST_RUNNER)
         add_test(NAME ${name} COMMAND ${AOS_TEST_RUNNER} $<TARGET_FILE:${name}>)
     endif()

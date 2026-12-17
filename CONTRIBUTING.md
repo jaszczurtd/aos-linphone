@@ -27,6 +27,18 @@ The hook works on the staged version of each file, so a partly staged file
 commits only its staged part. When nothing is left to commit after these
 fixes, the commit stops with an error.
 
+## Copied code
+
+`scripts/cpd.sh` looks for copied code with PMD CPD 7.26.0. On its first
+run it downloads PMD into `.build/tools/pmd` and checks the archive's SHA-256.
+It needs Java, curl or wget, and unzip. It scans C and C++ at 100 tokens and
+Python at 50, production code and tests apart. `third_party` and headers are
+left out. It lists the duplicate groups and the share of duplicated tokens per
+area, keeps XML reports in `.build/cpd` and exits with 1 when it finds a group.
+
+Run it for every change. A change must not add a group. The groups in
+`drivers/xhci` come with the AROS driver it was ported from.
+
 ## Commit messages
 
 The commit-msg hook accepts messages in the

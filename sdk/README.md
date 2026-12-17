@@ -59,6 +59,15 @@ StaticImage, a still one. OpenGL, X11, AV1, ffmpeg and QR codes are off;
 mediastreamer2 would otherwise find the OpenGL of the AROS SDK and then
 require GLEW.
 
+`sdk/sdk-common.cmake` also sets `USE_GETADDRINFO_FALLBACK`, so belle-sip
+asks `getaddrinfo()` for addresses next to its own DNS queries. With patches
+0012 and 0018 it asks `getaddrinfo()` alone when no DNS server is known (the
+MorphOS network stack does not report the servers it got from DHCP, and a
+zeroconf network has none) and for every `name.local`. SRV records of such
+names stay unresolved, and a SIP domain goes to its A record. A name without
+a domain that `getaddrinfo()` does not know gets a second try as
+`name.local`.
+
 The libraries the SDK would build from its own submodules come from
 `deps/` instead: jsoncpp, speex/speexdsp, libxml2, mbedtls 3.6.8, libsrtp,
 which uses mbedtls for its cryptography, opus, libvpx, libyuv and
@@ -89,11 +98,6 @@ libyuv adds `-fPIC` to its flags; `deps/CMakeLists.txt` switches both off.
   next to `-laosnet`, so that these libnix functions reach the socket
   numbers of the compatibility layer (see
   [ARCHITECTURE.md](../ARCHITECTURE.md#morphos));
-- `USE_GETADDRINFO_FALLBACK` for belle-sip with patch 0012: the MorphOS
-  network stack does not report the DNS servers it got from DHCP, so
-  without servers set by hand belle-sip resolves addresses with
-  `getaddrinfo()`; SRV records then stay unresolved and a SIP domain goes
-  to its A record;
 - no zlib, which the SDK uses only when found and MorphOS has only as a
   shared library, and libm linked as `-lm`.
 

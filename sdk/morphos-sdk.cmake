@@ -13,10 +13,6 @@
 #
 #  - every link wraps close(), read(), write() and fcntl() of libnix, so
 #    that they reach the socket numbers of libaosnet;
-#  - belle-sip looks up A and AAAA records also with getaddrinfo() in a
-#    thread (USE_GETADDRINFO_FALLBACK), because the MorphOS network stack
-#    does not report the DNS servers it got from DHCP, which belle-sip's own
-#    resolver needs;
 #  - no zlib: the SDK uses it only when found, and MorphOS has it as a
 #    shared library only;
 #  - libm is linked as -lm.
@@ -25,9 +21,6 @@ if(NOT AOS_PREFIX)
     message(FATAL_ERROR "pass -DAOS_PREFIX=<prefix> before -C morphos-sdk.cmake")
 endif()
 
-set(_aos_cflags "-I${AOS_PREFIX}/include -include ${AOS_PREFIX}/include/aos_compat.h -DUSE_GETADDRINFO_FALLBACK")
-set(CMAKE_C_FLAGS "${_aos_cflags}" CACHE STRING "")
-set(CMAKE_CXX_FLAGS "${_aos_cflags}" CACHE STRING "")
 set(_aos_libs "-L${AOS_PREFIX}/lib -laosnet -laoscompat -lpthread")
 string(APPEND _aos_libs " -Wl,--wrap=close,--wrap=read,--wrap=write,--wrap=fcntl,-u,__wrap_close,-u,__cxa_atexit")
 set(CMAKE_C_STANDARD_LIBRARIES "${_aos_libs}" CACHE STRING "")
