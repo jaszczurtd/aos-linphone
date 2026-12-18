@@ -261,6 +261,35 @@ archives of both systems as a GitHub release once both have built.
 Later runs restore the toolchains and the built linphone SDKs from the
 cache.
 
+### Submit an AROS release to apkg
+
+Each tagged release carries an apkg manifest beside its stripped AROS ZIP.
+The manifest describes x86_64 mainline AROS (ABIv1). It requires a system
+built from `21200a1` or later, as described in [AROS.md](AROS.md).
+
+Use the public download URL of that specific ZIP, the accompanying TOML,
+and [apkg-pack 0.3.0-rc2](https://github.com/tomaszstaniak/arospkg/releases/tag/apkg-pack-v0.3.0-rc2)
+with Python 3.11 or later. The first command previews the submission to
+[arospkg-index](https://github.com/tomaszstaniak/arospkg-index). The second
+opens the PR through `gh`.
+
+```sh
+python3 apkg-pack-0.3.0-rc2.pyz submit "$zip_url" --manifest "$manifest" --dry-run
+python3 apkg-pack-0.3.0-rc2.pyz submit "$zip_url" --manifest "$manifest" --pr
+```
+
+For a release that predates the TOML asset, generate it with
+`bash scripts/apkg-manifest.sh <version> > manifest.toml`, using the
+version from the ZIP name. Run the local check with the matching ZIP.
+
+```sh
+python3 apkg-pack-0.3.0-rc2.pyz check --manifest manifest.toml "$zip"
+```
+
+For a packaging-only update, pass the next package revision as the second
+argument and publish the new ZIP at a new URL. Keep the original ZIP at
+its URL for clients that still have the older catalogue.
+
 ## Using the compatibility layer
 
 Compile every source that calls socket functions, which means the whole

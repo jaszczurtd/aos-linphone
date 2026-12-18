@@ -4,6 +4,7 @@
 # archive comes stripped (release) and as built with debug information
 # (-debug). Every run keeps the archives as artifacts; a tag v* also
 # publishes them as a GitHub release, once both systems have built.
+# Tagged releases carry a checked apkg manifest for the AROS mainline ZIP.
 #
 # AROS: the port needs the AROS cross toolchain and SDK of one AROS revision
 # (AROS_REVISION): older SDKs lack parts of bsdsocket.library that the
@@ -135,6 +136,18 @@ jobs:
           OUT: build-ci/out
         run: scripts/build-release.sh "$AROS/toolchain" build-ci
 
+      - name: Check the apkg manifest and release ZIP
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          package="build-ci/out/aos-linphone-$version-aros-x86_64"
+          packer="$RUNNER_TEMP/apkg-pack-0.3.0-rc2.pyz"
+          curl --fail --location --retry 3 --output "$packer" \
+            https://github.com/tomaszstaniak/arospkg/releases/download/apkg-pack-v0.3.0-rc2/apkg-pack-0.3.0-rc2.pyz
+          printf '%s  %s\n' e8678745c946880e45b13f6c0f5f640475317d8b98c28ccff155232514b17f95 "$packer" | sha256sum --check
+          bash scripts/apkg-manifest.sh "$version" > "$package.toml"
+          python3 "$packer" check --manifest "$package.toml" "$package.zip"
+
       - uses: actions/upload-artifact@v4
         with:
           name: aos-linphone-aros-x86_64
@@ -228,6 +241,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [aros-x86_64, morphos-ppc]
+    concurrency: release-${{ github.ref }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -240,3 +254,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: out/*
+          # The apkg index records the exact bytes at each release URL.
+          overwrite_files: false
