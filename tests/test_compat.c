@@ -16,6 +16,8 @@
 #include <locale.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/time.h>
+#include <time.h>
 
 /* Converts the whole of in; returns the output length or -1. */
 static long convert(const char *to, const char *from, const char *in, size_t in_len,
@@ -155,9 +157,22 @@ static void check_entropy(void) {
     AOS_CHECK(memcmp(a, b, sizeof(a)) != 0 && zeros < 20, "the two outputs differ and are not mostly zero");
 }
 
+#ifdef __amigaos4__
+/* The variable timezone must not hide the struct of the same name. */
+static void check_timezone(void) {
+    struct timeval now;
+    struct timezone zone;
+    AOS_CHECK(gettimeofday(&now, &zone) == 0, "gettimeofday with a struct timezone");
+    AOS_CHECK(timezone == aos_timezone(), "timezone is set before main()");
+}
+#endif
+
 int main(void) {
     check_iconv();
     check_stubs();
     check_entropy();
+#ifdef __amigaos4__
+    check_timezone();
+#endif
     return aos_test_result();
 }

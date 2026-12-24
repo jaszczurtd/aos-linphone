@@ -86,7 +86,7 @@ typedef uint32_t id_t;
 #define alloca(size) __builtin_alloca(size)
 #endif
 
-#include "aos/compat_amitcp.h"
+#include "compat_amitcp.h"
 
 /* getaddrinfo() and getnameinfo(), which aos_compat.h declares. */
 struct addrinfo {

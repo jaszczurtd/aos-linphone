@@ -1,9 +1,9 @@
-# Ports of the third-party libraries the linphone stack needs on AROS and
-# MorphOS and that their SDKs do not provide in a usable form: jsoncpp,
-# speex/speexdsp, libxml2, mbedtls, libsrtp (SRTP media encryption, with
-# mbedtls as its crypto engine), opus, and for video libvpx (VP8), libyuv
-# (pixel format conversion and scaling) and libjpeg-turbo (the static
-# picture camera and JPEG snapshots). zlib comes from the AROS SDK. The
+# Ports of the third-party libraries the linphone stack needs on AROS,
+# MorphOS and AmigaOS 4 and that their SDKs do not provide in a usable
+# form: jsoncpp, speex/speexdsp, libxml2, mbedtls, libsrtp (SRTP media
+# encryption, with mbedtls as its crypto engine), opus, and for video libvpx
+# (VP8), libyuv (pixel format conversion and scaling) and libjpeg-turbo (the
+# static picture camera and JPEG snapshots). zlib comes from the AROS SDK. The
 # SDK's mbedtls is a minimal TLS client without threads and lacks a third of
 # the functions bctoolbox uses, so mbedtls is built from linphone-sdk's
 # submodule with its own configuration plus deps/mbedtls/aros_user_config.h.
@@ -19,14 +19,16 @@
 # so install that into the same prefix first.
 #
 # On AROS, libvpx and libjpeg-turbo contain x86_64 assembly: yasm and nasm
-# must be installed on the build host. On MorphOS both build without SIMD
-# code (libvpx has none for 32-bit PowerPC, and the AltiVec code of
-# libjpeg-turbo would not run on a G3).
+# must be installed on the build host. On MorphOS and AmigaOS 4 both build
+# without SIMD code (libvpx has none for 32-bit PowerPC, and the AltiVec
+# code of libjpeg-turbo would not run on a G3 or a 440).
 #
 #   cmake -S deps -B build-deps -DCMAKE_TOOLCHAIN_FILE=<repo>/cmake/aros-x86_64.cmake \
 #         -DAROS_TOOLCHAIN_DIR=<toolchain> -DCMAKE_INSTALL_PREFIX=<prefix>
 #   cmake -S deps -B build-deps -DCMAKE_TOOLCHAIN_FILE=<repo>/cmake/morphos-ppc.cmake \
 #         -DMORPHOS_TOOLCHAIN_DIR=<toolchain> -DCMAKE_INSTALL_PREFIX=<prefix>
+#   cmake -S deps -B build-deps -DCMAKE_TOOLCHAIN_FILE=<repo>/cmake/amigaos4-ppc.cmake \
+#         -DAMIGAOS4_TOOLCHAIN_DIR=<toolchain> -DCMAKE_INSTALL_PREFIX=<prefix>
 #   cmake --build build-deps
 
 cmake_minimum_required(VERSION 3.16)
@@ -52,6 +54,7 @@ set(AOS_PORT_ARGS
     -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
     -DAROS_TOOLCHAIN_DIR=${AROS_TOOLCHAIN_DIR}
     -DMORPHOS_TOOLCHAIN_DIR=${MORPHOS_TOOLCHAIN_DIR}
+    -DAMIGAOS4_TOOLCHAIN_DIR=${AMIGAOS4_TOOLCHAIN_DIR}
     -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
     -DCMAKE_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}
     -DCMAKE_BUILD_TYPE=Release
@@ -129,6 +132,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "MorphOS")
     set(AOS_VPX_ENV CROSS=${MORPHOS_TOOLCHAIN_DIR}/bin/ppc-morphos-
         "CFLAGS=${MORPHOS_CLIB_FLAGS}" "LDFLAGS=${MORPHOS_CLIB_FLAGS}")
     set(AOS_VPX_TARGET --target=generic-gnu)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "AmigaOS4")
+    # semaphore.h of the compatibility layer; after the other directories,
+    # because the prefix also gets the headers of libvpx.
+    set(_vpx_flags "${AMIGAOS4_CLIB_FLAGS} -idirafter ${CMAKE_INSTALL_PREFIX}/include")
+    set(AOS_VPX_ENV CROSS=${AMIGAOS4_TOOLCHAIN_DIR}/bin/ppc-amigaos-
+        "CFLAGS=${_vpx_flags}" "CXXFLAGS=${_vpx_flags}" "LDFLAGS=${AMIGAOS4_CLIB_FLAGS}")
+    set(AOS_VPX_TARGET --target=generic-gnu)
 else()
     set(AOS_VPX_ENV CROSS=${AROS_TOOLCHAIN_DIR}/x86_64-aros-)
     set(AOS_VPX_TARGET --target=x86_64-linux-gcc --as=yasm)
@@ -175,7 +185,7 @@ ExternalProject_Add(libyuv
 # x86_64 SIMD code (nasm). The forced header of the compatibility layer gives
 # its C sources the feature environment of the rest of the stack, in which
 # <stdlib.h> declares setenv().
-if(CMAKE_SYSTEM_NAME STREQUAL "MorphOS")
+if(CMAKE_SYSTEM_NAME MATCHES "^(MorphOS|AmigaOS4)$")
     set(AOS_JPEG_SIMD OFF)
 else()
     set(AOS_JPEG_SIMD ON)

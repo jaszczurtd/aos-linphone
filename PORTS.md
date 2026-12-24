@@ -323,8 +323,8 @@ some flags, so our layer would call Roadshow directly.
 `scripts/build-amigaos4-toolchain.sh` builds adtools GCC 11.5 with SDK
 54.25. The newlib of that SDK has `clock_gettime` and pthreads, but no
 `poll` and no `nanosleep`; C++ threads need `-athread=native` *(checked)*.
-The compatibility layer and its tests build with this newlib; nothing has
-run on AmigaOS 4 yet.
+The compatibility layer, the linphone SDK, `aos-register` and `aos-phone`
+build with this newlib; nothing has run on AmigaOS 4 yet.
 
 **Network.** The socket library is Roadshow, with full `getaddrinfo` since
 version 4.351; no IPv6. Like MorphOS it numbers sockets like files, so the

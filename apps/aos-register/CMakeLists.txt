@@ -1,5 +1,5 @@
-# aos-register: SIP registration test program for AROS and MorphOS, linked
-# against the SDK installed by scripts/build-sdk.sh. Configure it with the
+# aos-register: SIP registration test program for AROS, MorphOS and AmigaOS 4,
+# linked against the SDK installed by scripts/build-sdk.sh. Configure it with the
 # same prefix and initial cache as the SDK:
 #
 #   cmake -S apps/aos-register -B build-register -G Ninja \
@@ -8,7 +8,8 @@
 #         -DAROS_TOOLCHAIN_DIR=<toolchain>
 #
 # For MorphOS: -C sdk/morphos-sdk.cmake, cmake/morphos-ppc.cmake and
-# -DMORPHOS_TOOLCHAIN_DIR=<toolchain>.
+# -DMORPHOS_TOOLCHAIN_DIR=<toolchain>. For AmigaOS 4: -C sdk/amigaos4-sdk.cmake,
+# cmake/amigaos4-ppc.cmake and -DAMIGAOS4_TOOLCHAIN_DIR=<toolchain>.
 
 cmake_minimum_required(VERSION 3.22)
 
@@ -20,8 +21,8 @@ project(aos-register LANGUAGES C CXX)
 # sdk/sdk-common.cmake), ZLIB from the AROS SDK, LibXml2 and jsoncpp from
 # deps/.
 set(AOS_SYSTEM_PACKAGES Iconv ZLIB LibXml2)
-if(CMAKE_SYSTEM_NAME STREQUAL "MorphOS")
-    list(REMOVE_ITEM AOS_SYSTEM_PACKAGES ZLIB) # the MorphOS SDK build has no zlib
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "AROS")
+    list(REMOVE_ITEM AOS_SYSTEM_PACKAGES ZLIB) # only the AROS SDK build has zlib
 endif()
 foreach(pkg IN LISTS AOS_SYSTEM_PACKAGES)
     find_package(${pkg} REQUIRED)

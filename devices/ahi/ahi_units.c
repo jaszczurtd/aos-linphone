@@ -26,7 +26,7 @@
 #ifdef __AROS__
 #include <aros/macros.h>
 #else
-#define AROS_BE2LONG(x) (x) /* MorphOS is big-endian */
+#define AROS_BE2LONG(x) (x) /* MorphOS and AmigaOS 4 are big-endian */
 #endif
 
 #define UNIT_PREFS_MODE_OFFSET offsetof(struct AHIUnitPrefs, ahiup_AudioMode)
@@ -70,13 +70,24 @@ static int find_unit_mode(const UBYTE *buf, ULONG len, unsigned unit, unsigned l
     return found && p == end ? 0 : -1;
 }
 
+/* The size of a file just opened, whose position is its start again
+   afterwards; -1 on error (on AmigaOS 4 also beyond PREFS_MAX_BYTES). */
+static LONG file_size(BPTR file) {
+#ifdef __amigaos4__
+    int64 size = GetFileSize(file);
+    return size >= 0 && size <= PREFS_MAX_BYTES ? (LONG)size : -1;
+#else
+    /* The second Seek() returns where the first one went: the end. */
+    return Seek(file, 0, OFFSET_END) >= 0 ? Seek(file, 0, OFFSET_BEGINNING) : -1;
+#endif
+}
+
 int aos_ahi_prefs_unit_mode(const char *path, unsigned unit, unsigned long *mode) {
     BPTR file = Open((CONST_STRPTR)path, MODE_OLDFILE);
     if (file == 0) {
         return -1;
     }
-    /* The second Seek() returns where the first one went: the end. */
-    LONG len = Seek(file, 0, OFFSET_END) >= 0 ? Seek(file, 0, OFFSET_BEGINNING) : -1;
+    LONG len = file_size(file);
     UBYTE *buf = len > 0 && len <= PREFS_MAX_BYTES ? malloc((size_t)len) : NULL;
     int rc = -1;
     if (buf != NULL && Read(file, buf, len) == len) {
@@ -112,6 +123,15 @@ int aos_ahi_unit_info(unsigned unit, struct aos_ahi_unit_info *info) {
         req->ahir_Version = 4;
         if (OpenDevice((CONST_STRPTR)AHINAME, AHI_NO_UNIT, (struct IORequest *)req, 0) == 0) {
             struct Library *AHIBase = (struct Library *)req->ahir_Std.io_Device;
+#ifdef __amigaos4__
+            struct AHIIFace *IAHI = (struct AHIIFace *)GetInterface(AHIBase, (CONST_STRPTR) "main", 1, NULL);
+            if (IAHI == NULL) {
+                CloseDevice((struct IORequest *)req);
+                DeleteIORequest((struct IORequest *)req);
+                DeleteMsgPort(port);
+                return -1;
+            }
+#endif
             if (!info->configured) {
                 /* What ahi.device takes for a unit without a setting. */
                 struct TagItem best[] = {{AHIDB_Realtime, TRUE}, {TAG_DONE, 0}};
@@ -137,6 +157,9 @@ int aos_ahi_unit_info(unsigned unit, struct aos_ahi_unit_info *info) {
             } else {
                 info->mode[0] = '\0';
             }
+#ifdef __amigaos4__
+            DropInterface((struct Interface *)IAHI);
+#endif
             CloseDevice((struct IORequest *)req);
         }
         DeleteIORequest((struct IORequest *)req);

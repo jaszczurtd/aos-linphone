@@ -100,7 +100,7 @@ bottom row up.
 | Path | Contents |
 |---|---|
 | `compat/` | compatibility layer: `libaosnet` and `libaoscompat` |
-| `tests/` | tests of the layer, run on AROS and MorphOS |
+| `tests/` | tests of the layer, run on the target system (so far AROS and MorphOS) |
 | `cmake/` | CMake toolchain files and platform descriptions for AROS x86_64, MorphOS and AmigaOS 4 |
 | `third_party/linphone-sdk` | upstream linphone-sdk, pinned as a submodule |
 | `patches/` | source changes applied to the submodule, and the GCC patches of the MorphOS toolchain, see [patches/README.md](patches/README.md) |
@@ -147,9 +147,9 @@ the cross toolchain without root: GCC 11.5 and binutils 2.40 with the adtools
 patches, the C libraries newlib, clib2 and clib4, and the AmigaOS 4.1 SDK
 54.25, all in `<work dir>/cross`. Configure with
 `-DCMAKE_TOOLCHAIN_FILE=cmake/amigaos4-ppc.cmake` and
-`-DAMIGAOS4_TOOLCHAIN_DIR=<work dir>/cross`. The layer and its tests build;
-the SDK and the programs do not yet ([PORTS.md](PORTS.md)). The SDK is
-copyright Hyperion Entertainment, so this toolchain stays with you too.
+`-DAMIGAOS4_TOOLCHAIN_DIR=<work dir>/cross`. The layer, its tests, the
+linphone SDK and the programs build; none of them has run on AmigaOS 4 yet
+([PORTS.md](PORTS.md)). The AmigaOS SDK is copyright Hyperion Entertainment, so this toolchain stays with you too.
 
 The whole SDK, with the layer, the libraries from `deps/` and the patched
 linphone stack, is built by `scripts/build-sdk.sh`; see
@@ -239,7 +239,8 @@ tag cannot publish archives with a different version inside.
 `scripts/build-release.sh <toolchain> <work dir>` does the whole chain for
 the system of the toolchain: the SDK (skipped when the prefix in the work
 directory already holds it), both programs, on MorphOS also both drivers
-in `drivers/`, then `package.sh`.
+in `drivers/`, then `package.sh`. Neither script packs AmigaOS 4 builds yet;
+`build-release.sh` stops before it builds anything.
 
 The workflow `.github/workflows/package.yml` runs that chain on GitHub, in
 one job per system on Ubuntu 24.04 runners, and keeps the archives of each
@@ -434,8 +435,15 @@ sockets like the files of newlib, so the backend shares its socket,
   MorphOS. `aos_net_dns_servers()` lists the servers Roadshow knows,
   including the ones from DHCP.
 - `iconv()` and `nl_langinfo()` come from newlib. libaoscompat adds
-  `nanosleep()` and `getpagesize()`, which newlib lacks, and mbedtls takes
-  its entropy from timer.device.
+  what newlib lacks: `nanosleep()`, `getpagesize()`, the POSIX `timezone`
+  and the semaphores of `semaphore.h`, which libvpx needs. mbedtls takes its
+  entropy from timer.device.
+- newlib hides its POSIX functions from strict C++ (`-std=c++17`);
+  `aos_compat.h` turns that off by undefining `__STRICT_ANSI__`.
+- The programs keep the classic names of the system calls
+  (`__USE_INLINE__`, set in `cmake/amiga-api.cmake`). libauto opens most
+  libraries; `apps/aos-phone/src/amigaos4_libs.c` opens muimaster.library
+  and cybergraphics.library, which libauto lacks.
 - C++ code is built with `-fuse-cxa-atexit`, as on MorphOS. newlib has
   `__cxa_atexit()`; libaoscompat provides `__dso_handle`.
 

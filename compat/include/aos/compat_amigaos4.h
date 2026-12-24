@@ -12,6 +12,11 @@
 #ifndef AOS_COMPAT_AMIGAOS4_H
 #define AOS_COMPAT_AMIGAOS4_H
 
+/* newlib declares the POSIX functions (strcasecmp(), strdup(), strtok_r(),
+   fileno()...) only without __STRICT_ANSI__, which -std=c++17 defines, and
+   knows no other feature macro for them. */
+#undef __STRICT_ANSI__
+
 /* Every unit must see the same value; newlib defaults to 256. */
 #ifndef FD_SETSIZE
 #define FD_SETSIZE 1024
@@ -21,6 +26,7 @@
 #define NO_LIBC_NETWORK_FUNCTION_PROTOTYPES 1
 
 #include <pthread.h>
+#include <reent.h>
 #include <stdint.h>
 #include <sys/types.h>
 #include <sys/time.h>
@@ -50,7 +56,7 @@
 #define INET_ADDRSTRLEN 16
 #endif
 
-#include "aos/compat_amitcp.h"
+#include "compat_amitcp.h"
 
 /* getaddrinfo() flags and codes that the Roadshow <netdb.h> lacks, with
    the FreeBSD values. Its EAI_* codes are negative, as in glibc. */
@@ -71,6 +77,11 @@ int ioctl(int fd, int request, ...);
 
 /* From libaoscompat: nanosleep(), which newlib lacks. */
 int nanosleep(const struct timespec *req, struct timespec *rem);
+
+/* From libaoscompat: the POSIX timezone variable (seconds west of UTC),
+   which newlib lacks, and the function that computes its value. */
+extern long timezone;
+long aos_timezone(void);
 
 /* From libaosnet: pipe(), which newlib lacks (src/net/net_pipe.c). */
 int pipe(int fds[2]);

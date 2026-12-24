@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds the linphone SDK for AROS x86_64 or MorphOS and installs it, with
-# everything it needs, into one prefix:
+# Builds the linphone SDK for AROS x86_64, MorphOS or AmigaOS 4 and installs
+# it, with everything it needs, into one prefix:
 #
 #   1. the compatibility layer (compat/) -> libaosnet, libaoscompat, libdl
 #   2. the third-party ports (deps/)     -> jsoncpp, speex, libxml2, mbedtls, srtp, opus,
@@ -11,7 +11,8 @@
 # usage: scripts/build-sdk.sh <toolchain dir> <prefix> [<build root>]
 #
 #   toolchain dir  directory holding x86_64-aros-gcc (AROS), or holding
-#                  bin/ppc-morphos-gcc (MorphOS); the system follows from it
+#                  bin/ppc-morphos-gcc (MorphOS) or bin/ppc-amigaos-gcc
+#                  (AmigaOS 4); the system follows from it
 #   prefix         install directory, created when missing
 #   build root     where build-compat, build-deps and build-sdk go,
 #                  default: the repository root
@@ -22,7 +23,7 @@
 # run, build-sdk is configured afresh, because CMake keeps the entries of an
 # existing cache over those of the initial cache.
 # JOBS sets the parallel job count (default 8). The SDK configuration needs
-# yasm on the build host for both systems (it asks for it whenever VP8 is
+# yasm on the build host for every system (it asks for it whenever VP8 is
 # on); for AROS, libjpeg-turbo also needs nasm. The SDK takes its version
 # from `git describe`, which needs the upstream tags; set
 # LINPHONESDK_VERSION (for example 5.5.41) when the submodule has none.

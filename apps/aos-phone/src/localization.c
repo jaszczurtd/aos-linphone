@@ -10,6 +10,10 @@
 static struct LocaleBase *LocaleBase;
 #else
 #define __NOLIBBASE__
+#ifdef __amigaos4__
+#define __NOGLOBALIFACE__
+static struct LocaleIFace *ILocale;
+#endif
 static struct Library *LocaleBase;
 #endif
 #include <proto/locale.h>
@@ -49,7 +53,20 @@ void aos_localization_open(void) {
     if (LocaleBase == NULL) {
         return;
     }
-    struct TagItem tags[] = {{OC_BuiltInLanguage, (IPTR) "english"}, {OC_Version, 1}, {TAG_DONE, 0}};
+#ifdef __amigaos4__
+    ILocale = (struct LocaleIFace *)GetInterface(LocaleBase, (CONST_STRPTR) "main", 1, NULL);
+    if (ILocale == NULL) {
+        return;
+    }
+#endif
+    struct TagItem tags[] = {{OC_BuiltInLanguage, (IPTR) "english"},
+                             {OC_Version, 1},
+#ifdef __amigaos4__
+                             /* Keeps the catalog in UTF-8 (IANA number 106) as on the other systems:
+                                locale.library would convert it to the system code page. */
+                             {OC_WantedCodeSet, 106},
+#endif
+                             {TAG_DONE, 0}};
     catalog = OpenCatalogA(NULL, (CONST_STRPTR) "aos-phone.catalog", tags);
     if (catalog == NULL) {
         return;
@@ -76,6 +93,12 @@ void aos_localization_close(void) {
         CloseCatalog(catalog);
         catalog = NULL;
     }
+#ifdef __amigaos4__
+    if (ILocale != NULL) {
+        DropInterface((struct Interface *)ILocale);
+        ILocale = NULL;
+    }
+#endif
     if (LocaleBase != NULL) {
         CloseLibrary((struct Library *)LocaleBase);
         LocaleBase = NULL;

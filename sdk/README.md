@@ -1,9 +1,9 @@
-# linphone SDK for AROS and MorphOS
+# linphone SDK for AROS, MorphOS and AmigaOS 4
 
 The linphone stack (bctoolbox, belr, belle-sip, ortp, mediastreamer2 and
 liblinphone) comes from the upstream `linphone-sdk` monorepo, pinned as the
-submodule `third_party/linphone-sdk`. It is built for AROS x86_64 or for
-MorphOS as static libraries and installed, together with everything it
+submodule `third_party/linphone-sdk`. It is built for AROS x86_64, MorphOS
+or AmigaOS 4 as static libraries and installed, together with everything it
 needs, into one prefix that programs then link against.
 
 ## Building
@@ -14,8 +14,9 @@ scripts/build-sdk.sh /path/to/toolchain /path/to/prefix
 
 The script needs a cross toolchain: for AROS the directory that holds
 `x86_64-aros-gcc`, for MorphOS the one that holds `bin/ppc-morphos-gcc`
-(`<work dir>/pkg/gg` of `scripts/build-morphos-toolchain.sh`); the system
-follows from it. It also needs CMake 3.22 or later, Ninja, git, bash,
+(`<work dir>/pkg/gg` of `scripts/build-morphos-toolchain.sh`), for AmigaOS 4
+the one that holds `bin/ppc-amigaos-gcc` (`<work dir>/cross` of
+`scripts/build-amigaos4-toolchain.sh`); the system follows from it. It also needs CMake 3.22 or later, Ninja, git, bash,
 make and yasm: the SDK configuration asks for yasm whenever VP8 is on,
 although only the AROS build of libvpx assembles with it. For AROS,
 libjpeg-turbo also needs nasm. It runs four steps, each in its own build directory under
@@ -26,8 +27,8 @@ the repository root (or under the directory given as a third argument):
 2. `build-deps`: the third-party libraries from `deps/`.
 3. `patches/apply.sh`: the few source changes the SDK needs, see
    [patches/README.md](../patches/README.md).
-4. `build-sdk`: the SDK itself, configured with `sdk/aros-sdk.cmake` or
-   `sdk/morphos-sdk.cmake`.
+4. `build-sdk`: the SDK itself, configured with `sdk/aros-sdk.cmake`,
+   `sdk/morphos-sdk.cmake` or `sdk/amigaos4-sdk.cmake`.
 
 The script checks out only the submodules the build uses. The SDK takes its
 version from `git describe`, so the submodule needs the upstream tags;
@@ -45,8 +46,8 @@ changes the compiler flags and so rebuilds the whole SDK.
 
 ## Configuration
 
-`sdk/aros-sdk.cmake` and `sdk/morphos-sdk.cmake` are the initial caches of
-the SDK build; both take the settings of `sdk/sdk-common.cmake`. It gives every
+`sdk/aros-sdk.cmake`, `sdk/morphos-sdk.cmake` and `sdk/amigaos4-sdk.cmake`
+are the initial caches of the SDK build; all take the settings of `sdk/sdk-common.cmake`. It gives every
 compiled unit the forced header `aos_compat.h` and every link, including
 CMake's configuration checks, `-laosnet -laoscompat -lpthread`. The build
 is a small one: SIP, plain chat, audio with G.711, G.722, L16, Speex and
@@ -106,6 +107,15 @@ libjpeg-turbo without SIMD. Programs link with libnix and libpthread
 (`-mclib=libnix -pthread`, from the toolchain file); MUI and the other
 system libraries are called inline and opened by libauto.
 
+## AmigaOS 4
+
+The SDK and the programs build, but have not run on AmigaOS 4 yet.
+`sdk/amigaos4-sdk.cmake` adds the same as for MorphOS, with `ioctl()` as one
+more wrapped function and `-u,__dso_handle` for the C++ runtime. libvpx and
+libjpeg-turbo build without SIMD. Programs link with newlib and the pthreads
+of the AmigaOS SDK (`-mcrt=newlib -athread=native -pthread`, from the
+toolchain file); those that call system libraries also need `-lauto`.
+
 ## Linking a program
 
 A CMake project configured with the same toolchain file and initial cache
@@ -120,7 +130,10 @@ cmake -S <project> -B <build> -G Ninja -DAOS_PREFIX=<prefix> \
 
 For MorphOS: `-C sdk/morphos-sdk.cmake`,
 `-DCMAKE_TOOLCHAIN_FILE=<repo>/cmake/morphos-ppc.cmake` and
-`-DMORPHOS_TOOLCHAIN_DIR=<toolchain>`.
+`-DMORPHOS_TOOLCHAIN_DIR=<toolchain>`. For AmigaOS 4:
+`-C sdk/amigaos4-sdk.cmake`,
+`-DCMAKE_TOOLCHAIN_FILE=<repo>/cmake/amigaos4-ppc.cmake` and
+`-DAMIGAOS4_TOOLCHAIN_DIR=<toolchain>`.
 
 A program's build directory keeps its cache in the same way: after a change
 to `sdk/aros-sdk.cmake`, configure it again with `cmake --fresh` (CMake 3.24

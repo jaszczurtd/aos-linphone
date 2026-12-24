@@ -64,6 +64,10 @@
 
 #ifdef __AROS__
 #include <aros/startup.h>
+#elif defined(__amigaos4__)
+/* The Workbench start-up message, which newlib passes as argv; main() sets
+   it. */
+static struct WBStartup *WBenchMsg;
 #else
 /* The Workbench start-up message, which the AROS startup code names
    WBenchMsg and libnix _WBenchMsg. */
@@ -94,13 +98,23 @@ extern struct WBStartup *_WBenchMsg;
 #define DEFAULT_TEST_RATE   16000
 
 /* The interface task: Zune and the C library need more than the default
-   stack of a Shell command. */
+   stack of a Shell command. AmigaOS 4 takes the size from a cookie. */
+#ifdef __amigaos4__
+static const char stack_cookie[] __attribute__((used)) = "$STACK:262144";
+#else
 ULONG __stack = 256 * 1024;
+#endif
 
 /* The console window the C library opens, on the first output, for a
    program started from Workbench. It stays open after the program ends, so
-   the debug output can be read. */
-char const __stdiowin[] = "CON:0/30/640/240/aos-phone debug output/AUTO/CLOSE/WAIT";
+   the debug output can be read. The startup code of newlib (AmigaOS 4)
+   reads a pointer, that of the others the characters. */
+#define STDIO_WINDOW "CON:0/30/640/240/aos-phone debug output/AUTO/CLOSE/WAIT"
+#ifdef __amigaos4__
+const char *__stdiowin = STDIO_WINDOW;
+#else
+char const __stdiowin[] = STDIO_WINDOW;
+#endif
 
 struct settings {
     char data_dir[256];
@@ -193,8 +207,10 @@ static int fail(const char *message) {
     if (WBenchMsg != NULL) {
         /* Through APTR: the AROS headers take CONST_STRPTR and RAWARG, the
            MorphOS ones UBYTE * and APTR. */
-        struct EasyStruct request = {sizeof(struct EasyStruct), 0, (APTR) "aos-phone", (APTR) "%s",
-                                     (APTR)aos_label(MSG_OK)};
+        struct EasyStruct request = {.es_StructSize = sizeof(struct EasyStruct),
+                                     .es_Title = (APTR) "aos-phone",
+                                     .es_TextFormat = (APTR) "%s",
+                                     .es_GadgetFormat = (APTR)aos_label(MSG_OK)};
         IPTR args[1] = {(IPTR)message};
         EasyRequestArgs(NULL, &request, NULL, (APTR)args);
     }
@@ -238,7 +254,7 @@ static struct DiskObject *load_program_icon(void) {
         if (!GetProgramName((STRPTR)program_name, sizeof(program_name))) {
             return NULL;
         }
-        name = FilePart((CONST_STRPTR)program_name);
+        name = (STRPTR)FilePart((CONST_STRPTR)program_name);
         directory = GetProgramDir();
     }
     BPTR old_dir = CurrentDir(directory);
@@ -397,7 +413,13 @@ static int run_phone(int argc, struct DiskObject *icon, int text_status) {
 }
 
 int main(int argc, char **argv) {
+#ifdef __amigaos4__
+    if (argc == 0) {
+        WBenchMsg = (struct WBStartup *)argv;
+    }
+#else
     (void)argv;
+#endif
     struct DiskObject *icon = load_program_icon();
     int text_status = aos_text_init();
     aos_localization_open();

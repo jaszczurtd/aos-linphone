@@ -397,7 +397,7 @@ const char *aos_settings_window_read(struct aos_core_settings *base, struct aos_
 
 int aos_settings_run_ahi_prefs(void) {
     for (size_t i = 0; i < sizeof(ahi_prefs_programs) / sizeof(ahi_prefs_programs[0]); ++i) {
-        BPTR lock = Lock((CONST_STRPTR)ahi_prefs_programs[i], ACCESS_READ);
+        BPTR lock = Lock((CONST_STRPTR)ahi_prefs_programs[i], SHARED_LOCK);
         if (lock == 0) {
             continue;
         }

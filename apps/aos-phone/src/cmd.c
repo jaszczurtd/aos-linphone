@@ -37,11 +37,11 @@ int main(void) {
     int rc = 20;
     struct MsgPort *reply = CreateMsgPort();
     struct RexxMsg *msg = reply != NULL ? CreateRexxMsg(reply, NULL, NULL) : NULL;
-    /* Argument strings are UBYTE * on AROS and STRPTR on MorphOS, where
-       rm_Args holds STRPTR instead of IPTR. */
+    /* Argument strings are UBYTE * on AROS and STRPTR on MorphOS and
+       AmigaOS 4, where rm_Args holds STRPTR instead of IPTR. */
     APTR text = msg != NULL ? (APTR)CreateArgstring((CONST_STRPTR)command, strlen(command)) : NULL;
     if (text != NULL) {
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__amigaos4__)
         msg->rm_Args[0] = (STRPTR)text;
 #else
         msg->rm_Args[0] = (IPTR)text;

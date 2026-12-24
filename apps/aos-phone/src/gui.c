@@ -2314,11 +2314,9 @@ static Object *create_windows(struct DiskObject *icon) {
         return NULL;
     }
 
-    gui.broker_hook.h_Entry = AOS_HOOKFUNC(HookEntry);
-    gui.broker_hook.h_SubEntry = AOS_HOOKFUNC(broker_entry);
+    AOS_SET_HOOK(&gui.broker_hook, broker_entry);
     for (int i = 0; i < RX_COUNT; ++i) {
-        gui.rexx_hooks[i].h_Entry = AOS_HOOKFUNC(HookEntry);
-        gui.rexx_hooks[i].h_SubEntry = AOS_HOOKFUNC(rexx_entry);
+        AOS_SET_HOOK(&gui.rexx_hooks[i], rexx_entry);
         gui.rexx_hooks[i].h_Data = (APTR)(IPTR)i;
     }
 

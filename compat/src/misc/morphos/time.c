@@ -1,6 +1,5 @@
 /*
- * Time functions libnix lacks: the POSIX timezone variable (as a function,
- * see aos/compat_morphos.h) and strptime().
+ * strptime(), which libnix lacks.
  */
 #include <ctype.h>
 #include <stdlib.h>
@@ -8,26 +7,7 @@
 #include <strings.h>
 #include <time.h>
 
-long aos_timezone(void);
 char *strptime(const char *s, const char *format, struct tm *tm);
-
-/* Seconds west of UTC of standard time, as mktime() of libnix applies it:
-   the same broken-down time read as local time and as UTC. */
-long aos_timezone(void) {
-    time_t now = time(NULL);
-    struct tm utc;
-    if (gmtime_r(&now, &utc) == NULL) {
-        return 0;
-    }
-    struct tm local = utc;
-    local.tm_isdst = 0;
-    time_t as_local = mktime(&local);
-    time_t as_utc = timegm(&utc);
-    if (as_local == (time_t)-1 || as_utc == (time_t)-1) {
-        return 0;
-    }
-    return (long)(as_local - as_utc);
-}
 
 static const char *const aos_days[7] = {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
 static const char *const aos_months[12] = {"january", "february", "march", "april", "may", "june",

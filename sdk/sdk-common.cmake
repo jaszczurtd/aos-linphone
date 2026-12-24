@@ -1,5 +1,5 @@
-# linphone-sdk settings shared by the AROS and MorphOS builds, included by
-# sdk/aros-sdk.cmake and sdk/morphos-sdk.cmake (initial caches, cmake -C).
+# linphone-sdk settings shared by all systems, included by the initial
+# caches sdk/<system>-sdk.cmake (cmake -C).
 #
 # The configuration is a small one: SIP signalling, plain chat, audio with
 # G.711, G.722, L16, Speex and Opus, video with VP8, and SRTP media
@@ -68,7 +68,7 @@ set(ENABLE_JPEG ON CACHE BOOL "")
 # FindTurboJpeg module of mediastreamer2 does not look.
 set(_TurboJpeg_INCLUDE_DIRS "${AOS_PREFIX}/include/turbojpeg" CACHE PATH "")
 
-# No sound backend of mediastreamer2 exists for AROS or MorphOS; the sound
+# No sound backend of mediastreamer2 exists for these systems; the sound
 # card API (mssndcard.c) and file playback stay in, and the sound card is
 # registered by the application at run time.
 set(ENABLE_SOUND OFF CACHE BOOL "")

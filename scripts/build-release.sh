@@ -26,13 +26,17 @@ fi
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 toolchain=$(cd "$1" && pwd)
-mkdir -p "$2"
-work=$(cd "$2" && pwd)
-prefix="$work/prefix"
-
 # shellcheck source=toolchain-args.sh
 . "$repo/scripts/toolchain-args.sh"
 aos_toolchain_args "$repo" "$toolchain"
+if [ "$system" = amigaos4 ]; then
+    echo "error: package.sh cannot pack AmigaOS 4 builds yet; use build-sdk.sh and build the programs" >&2
+    exit 1
+fi
+
+mkdir -p "$2"
+work=$(cd "$2" && pwd)
+prefix="$work/prefix"
 
 if [ -f "$prefix/lib/liblinphone.a" ]; then
     echo "== SDK: using $prefix"

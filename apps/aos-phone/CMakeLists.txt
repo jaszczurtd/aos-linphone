@@ -17,8 +17,8 @@ project(aos-phone LANGUAGES C CXX)
 # Each SDK package config loads its targets before it looks for its own
 # dependencies: find the packages in dependency order (see aos-register).
 set(AOS_SYSTEM_PACKAGES Iconv ZLIB LibXml2)
-if(CMAKE_SYSTEM_NAME STREQUAL "MorphOS")
-    list(REMOVE_ITEM AOS_SYSTEM_PACKAGES ZLIB) # the MorphOS SDK build has no zlib
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "AROS")
+    list(REMOVE_ITEM AOS_SYSTEM_PACKAGES ZLIB) # only the AROS SDK build has zlib
 endif()
 foreach(pkg IN LISTS AOS_SYSTEM_PACKAGES)
     find_package(${pkg} REQUIRED)
@@ -37,6 +37,7 @@ if(NOT AOS_MESSAGE_EXPIRES_SECONDS MATCHES "^(0|[1-9][0-9]*)$" OR
 endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/version.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/amiga-api.cmake)
 set(AOS_VERSION_DEFINES AOS_VERSION="${AOS_VERSION}" AOS_VERSION_DATE="${AOS_VERSION_DATE}")
 
 # The device layer: the AHI sound card, the video display, the cameras and
@@ -63,15 +64,20 @@ target_include_directories(aos_nsgif PUBLIC ${aos_nsgif_SOURCE_DIR}/include)
 add_executable(aos-phone src/main.c src/gui.c src/contacts.c src/gif_player.c src/lamp.c src/settings.c
                          src/settings_text.c src/text.c src/video.c src/localization.c)
 target_compile_options(aos-phone PRIVATE ${AOS_PHONE_WARNINGS})
-target_compile_definitions(aos-phone PRIVATE ${AOS_VERSION_DEFINES})
+target_compile_definitions(aos-phone PRIVATE ${AOS_VERSION_DEFINES} ${AOS_AMIGA_DEFINITIONS})
 # The stub libraries of the system calls: AROS links them, while on
-# MorphOS the calls are inline and libauto opens the libraries.
+# MorphOS the calls are inline and libauto opens the libraries. libauto of
+# AmigaOS 4 has to be named, and lacks MUI and cybergraphics.
 if(CMAKE_SYSTEM_NAME STREQUAL "AROS")
     set(AOS_GUI_SYSTEM_LIBS mui icon cybergraphics commodities)
     set(AOS_REXX_SYSTEM_LIBS rexxsyslib)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "AmigaOS4")
+    target_sources(aos-phone PRIVATE src/amigaos4_libs.c)
+    set(AOS_GUI_SYSTEM_LIBS auto)
+    set(AOS_REXX_SYSTEM_LIBS auto)
 endif()
 target_link_libraries(aos-phone PRIVATE aos_phone_core aos_devices aos_nsgif ${AOS_GUI_SYSTEM_LIBS})
-# SDI headers (sdi/SDI/): hook and dispatcher macros for AROS and MorphOS.
+# SDI headers (sdi/SDI/): hook and dispatcher macros for all systems.
 target_include_directories(aos-phone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sdi)
 # liblinphone is C++: link with g++ so that libstdc++ comes along.
 set_target_properties(aos-phone PROPERTIES LINKER_LANGUAGE CXX)
@@ -115,7 +121,7 @@ endif()
 # Sends a command to the ARexx port of aos-phone without an ARexx interpreter.
 add_executable(aos-phone-cmd src/cmd.c)
 target_compile_options(aos-phone-cmd PRIVATE ${AOS_PHONE_WARNINGS})
-target_compile_definitions(aos-phone-cmd PRIVATE ${AOS_VERSION_DEFINES})
+target_compile_definitions(aos-phone-cmd PRIVATE ${AOS_VERSION_DEFINES} ${AOS_AMIGA_DEFINITIONS})
 target_link_libraries(aos-phone-cmd PRIVATE ${AOS_REXX_SYSTEM_LIBS})
 
 include(CTest)

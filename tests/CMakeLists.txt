@@ -1,4 +1,4 @@
-# Tests run on the target system (AROS or MorphOS). AOS_TEST_RUNNER is a
+# Tests run on the target system (AROS, MorphOS or AmigaOS 4). AOS_TEST_RUNNER is a
 # command that uploads a program to a running system, runs it with the given
 # arguments and returns its exit code, for example:
 #
@@ -15,6 +15,7 @@ set(AOS_TESTS
     test_net_wait.c
     test_net_order.c
     test_compat.c
+    test_semaphore.c
     test_cxx_names.cpp
     test_cxx_runtime.cpp
 )

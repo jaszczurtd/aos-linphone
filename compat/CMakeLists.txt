@@ -8,7 +8,8 @@
 #              functions (headers in include/mbedtls/); on MorphOS also
 #              nl_langinfo(), strptime(), timezone and the few POSIX
 #              functions libnix declares without implementing, on
-#              AmigaOS 4 nanosleep() and __dso_handle
+#              AmigaOS 4 nanosleep(), the semaphores of semaphore.h,
+#              timezone and __dso_handle
 #
 # The headers are common: aos_compat.h with its system parts in include/aos/.
 # The sources are common except for the network backend (src/net/<system>/,
@@ -56,7 +57,8 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "MorphOS")
         src/misc/morphos/langinfo.c
         src/misc/morphos/pagesize.c
         src/misc/morphos/posix.c
-        src/misc/morphos/time.c)
+        src/misc/morphos/time.c
+        src/misc/timezone.c)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "AmigaOS4")
     set(AOS_NET_SYSTEM_SOURCES
         ${AOS_NET_MAPPED_SOURCES}
@@ -68,7 +70,10 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "AmigaOS4")
         src/misc/amigaos4/cxa.c
         src/misc/amigaos4/entropy.c
         src/misc/amigaos4/pagesize.c
-        src/misc/amigaos4/timer.c)
+        src/misc/amigaos4/semaphore.c
+        src/misc/amigaos4/timer.c
+        src/misc/amigaos4/timezone.c
+        src/misc/timezone.c)
 else()
     message(FATAL_ERROR "compat: no sources for ${CMAKE_SYSTEM_NAME}")
 endif()
